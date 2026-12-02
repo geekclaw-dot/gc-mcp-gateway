@@ -669,7 +669,7 @@ def compose_document(config, state, images):
     }
     services["gateway"] = {
         "image": images["gateway"],
-        "environment": GATEWAY_ENV,
+        "environment": dict(GATEWAY_ENV, MCP_CONSOLE_GATEWAY_PORT=str(config["gateway"]["port"])),
         "entrypoint": CONSOLE_START,
         "platform": config["platform"],
         "ports": [

@@ -17,3 +17,5 @@
 r3 沿用原 ARM64 镜像。安装包在启动时从镜像提取管理页面并加载随包的界面修改。管理台默认使用本机 8001 端口。路由页和 MCP 管理页的离线浏览器验证见[验证记录](../../deployment/mcp-gateway/docs/verification.md)。
 
 r4 将管理台标识更新为「企小勤 MCP 安全网关」，继续使用相同的 ARM64 镜像。
+
+r5 修复管理台加载和连接信息，新增[现场网页演示步骤](../../deployment/mcp-gateway/docs/console-demo.zh-CN.md)。

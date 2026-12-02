@@ -6,6 +6,8 @@
 
 客户管理员使用「企小勤 MCP 安全网关」管理台。默认入口为部署主机的 `http://127.0.0.1:8001`。首次打开时设置管理员，登录后可查看路由和 MCP 工具。页面标识和登录资源随包提供，顶部保留语言切换和账户菜单。
 
+[现场演示步骤](docs/console-demo.zh-CN.md)从网页发布一个只读 REST 工具，提供可粘贴的 OpenAPI 文档和查询命令。
+
 ## 从哪里开始
 
 | 使用者 | 入口 |
@@ -34,6 +36,8 @@ MCP_CONFIG="$PWD/../mcp-uat.json"
 MCP_STATE="$PWD/../mcp-uat-state"
 MCP_DOCKER_CONTEXT=default
 ./mcpctl --config "$MCP_CONFIG" --state-dir "$MCP_STATE" init
+# 原生麒麟以 root 安装并使用本例固定版本的 Keycloak 时，容器以 UID 1000 读取私密导入文件
+if [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ]; then chown 1000 "$MCP_STATE/secrets/realm.json"; fi
 ./mcpctl --config "$MCP_CONFIG" --state-dir "$MCP_STATE" check
 ./mcpctl --config "$MCP_CONFIG" --state-dir "$MCP_STATE" up --context "$MCP_DOCKER_CONTEXT"
 ./mcpctl --config "$MCP_CONFIG" --state-dir "$MCP_STATE" verify --context "$MCP_DOCKER_CONTEXT" --functional

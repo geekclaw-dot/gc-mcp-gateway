@@ -3,6 +3,9 @@ from pathlib import Path
 from zipfile import ZipFile
 import base64
 import json
+import os
+import hashlib
+import re
 
 
 BASE = "BOOT-INF/classes/static/"
@@ -35,6 +38,37 @@ def build():
         "p_login-index-f7e768aa1378ec058afb.js": [('alt:"logo",src:i', 'alt:' + alt + ',src:' + logo)],
         "p_init-index-9d71d9dbe8f8f2eeaf37.js": [('alt:"logo",src:o', 'alt:' + alt + ',src:' + logo)],
     }
+    # Use the forwarded gateway port only for a local management session.
+    # Named domains keep their configured scheme and address.
+    port = int(os.environ.get("MCP_CONSOLE_GATEWAY_PORT", "8080"))
+    fallback = ('(["127.0.0.1","localhost","[::1]"].includes(location.hostname) && '
+                'location.protocol==="http:" ? "http://"+location.hostname+":%d" : '
+                '"http://<higress-gateway-ip>")' % port)
+    pending_tabs = ('{key:"resource",label:x("mcp.detail.resource"),children:(0,o.tZ)(w.Z,{children:x("misc.tbd")})},'
+                    '{key:"prompt",label:x("mcp.detail.prompt"),children:(0,o.tZ)(w.Z,{children:x("misc.tbd")})},')
+    replacements["p_mcp-detail-67cf3eea3689d75eb110.js"] = [
+        ('useState)("http://<higress-gateway-ip>")', 'useState)(' + fallback + ')'),
+        ('case 3:z("http://<higress-gateway-ip>")', 'case 3:z(' + fallback + ')'),
+        ('defaultActiveKey:"sse"', 'defaultActiveKey:"http"'),
+        ('label:x("mcp.detail.httpEndpoint"),children:"".concat(L||"http://<higress-gateway-ip>","/mcp-servers/").concat(E)',
+         'label:x("mcp.detail.httpEndpoint"),children:(0,o.BX)(s.Fragment,{children:[L+"/mcp-servers/"+E,'
+         '!L.includes("<")&&(0,o.tZ)(C.Z,{type:"link",onClick:function(){return Me(L+"/mcp-servers/"+E)},children:x("mcp.detail.copy")})]})'),
+        ('"http://<higress-gateway-ip>"!==L&&', '"http://<higress-gateway-ip>"!==L&&!/^http:\\/\\/(127\\.0\\.0\\.1|localhost|\\[::1\\]):/.test(L)&&'),
+        (pending_tabs, ""),
+    ]
+    replacements["p_login-index-f7e768aa1378ec058afb.js"].append((
+        '(0,o.tZ)("a",{style:{float:"right"},children:e("login.forgotPassword")})',
+        '(0,o.BX)("details",{style:{float:"right",maxWidth:"65%"},children:['
+        '(0,o.tZ)("summary",{style:{cursor:"pointer"},children:e("login.forgotPassword")}),'
+        'e("login.forgotPassword").includes("密码")?"请联系负责本次部署的管理员恢复管理台访问。":'
+        '"Contact the deployment administrator to recover console access."]})',
+    ))
+    # A newly created server with selected consumers must enforce Key Auth.
+    # Leave an existing server's explicitly configured switch untouched.
+    replacements["458-46655d0edc9001d4da8c.js"] = [
+        ('if("create"===t)A.resetFields();else',
+         'if("create"===t){A.resetFields();A.setFieldValue("consumerAuth",true)}else'),
+    ]
     avatar = "https://gw.alipayobjects.com/zos/antfincdn/XAosXuNZyF/BiazfanxmamNRoxxVxka.png"
     replacements["7017-66e51d538e48f60039fb.js"] = [(avatar, svg_uri(ICON))]
     background = "https://gw.alipayobjects.com/zos/rmsportal/TVYTbAXWheQpRcWDaDMu.svg"
@@ -58,13 +92,37 @@ def build():
             css = css.replace(".ant-pro-form-login-logo{height:70px;width:70px}",
                               ".ant-pro-form-login-logo{height:34px;width:250px;max-width:90vw}")
             write(name, css.replace(image, "none"))
+        # Login and setup share most scripts. Keep their original evaluation
+        # order but fetch them in one request over a high-latency tunnel.
+        script_tag = re.compile(r'<script src="(/js/[^"]+)"></script>')
+        def combine(match):
+            parts = []
+            for path in script_tag.findall(match.group()):
+                path = path.split("?", 1)[0].lstrip("/")
+                if path[3:] in replacements:
+                    parts.append((DEST / path).read_bytes())
+                else:
+                    parts.append(jar.read(BASE + path))
+            bundle = b"\n;\n".join(parts)
+            name = "js/entry-" + hashlib.sha256(bundle).hexdigest()[:16] + ".js"
+            write(name, bundle.decode("utf-8"))
+            return '<script defer src="/' + name + '"></script>'
         for entry in jar.namelist():
             if entry.startswith(BASE) and entry.endswith(".html"):
                 html = jar.read(entry).decode().replace("Higress Console", BRAND)
                 html = html.replace('href="/higress.jpg" type="image/x-icon"', 'href="' + svg_uri(ICON) + '" type="image/svg+xml"')
                 for filename in (*replacements, *styles):
-                    html = html.replace(filename + '"', filename + '?brand=3"')
-                write(entry[len(BASE):], html)
+                    html = html.replace(filename + '"', filename + '?brand=5"')
+                page = entry[len(BASE):]
+                if page in ("index.html", "init.html", "login.html"):
+                    # Spring also serves index.html for extensionless SPA routes.
+                    # Let the status render while the upstream stylesheets arrive.
+                    html = html.replace('rel="stylesheet" type="text/css"', 'rel="stylesheet" type="text/css" media="print" onload="this.media=&quot;all&quot;"')
+                    html = re.sub(r'(?:<script src="/js/[^"]+"></script>)+', combine, html)
+                    html = html.replace('<div id="ice-container"></div>',
+                        '<div id="ice-container"><p role="status" style="margin:12vh 8vw;font:18px sans-serif;color:#194779">'
+                        + BRAND + ' · 正在加载管理台…</p></div>')
+                write(page, html)
 
 
 if __name__ == "__main__":
