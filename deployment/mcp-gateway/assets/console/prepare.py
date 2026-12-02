@@ -7,8 +7,8 @@ import json
 
 BASE = "BOOT-INF/classes/static/"
 DEST = Path("/tmp/mcp-console-ui/static")
-BRAND = "龙虾 MCP"
-MARK = '<svg xmlns="http://www.w3.org/2000/svg" width="145" height="34" viewBox="0 0 145 34"><text x="1" y="26" font-family="sans-serif" font-size="25" font-weight="700" fill="#194779">龙虾 MCP</text></svg>'
+BRAND = "企小勤 MCP 安全网关"
+MARK = f'<svg xmlns="http://www.w3.org/2000/svg" width="250" height="34" viewBox="0 0 250 34"><text x="1" y="26" font-family="sans-serif" font-size="25" font-weight="700" fill="#194779">{BRAND}</text></svg>'
 ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#194779"/><path d="M6 23V9l10 10L26 9v14" fill="none" stroke="white" stroke-width="3"/></svg>'
 
 
@@ -60,7 +60,7 @@ def build():
                 html = jar.read(entry).decode().replace("Higress Console", BRAND)
                 html = html.replace('href="/higress.jpg" type="image/x-icon"', 'href="' + svg_uri(ICON) + '" type="image/svg+xml"')
                 for filename in (*replacements, *styles):
-                    html = html.replace(filename + '"', filename + '?brand=1"')
+                    html = html.replace(filename + '"', filename + '?brand=2"')
                 write(entry[len(BASE):], html)
 
 
