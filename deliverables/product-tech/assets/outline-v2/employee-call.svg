@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640">
+<title>图 2　员工查询资料的调用时序</title>
+<defs>
+<marker id="req" viewBox="0 0 10 8" markerWidth="9" markerHeight="7" refX="9" refY="4" orient="auto"><path d="M0 0 L10 4 L0 8 Z" fill="#2563eb"/></marker>
+<marker id="ctl" viewBox="0 0 10 8" markerWidth="9" markerHeight="7" refX="9" refY="4" orient="auto"><path d="M0 0 L10 4 L0 8 Z" fill="#68788d"/></marker>
+<marker id="ret" viewBox="0 0 10 8" markerWidth="9" markerHeight="7" refX="9" refY="4" orient="auto"><path d="M0 0 L10 4 L0 8 Z" fill="#168154"/></marker>
+</defs>
+<style>text {font-family: "PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;fill:#172c42}</style>
+<rect width="1200" height="640" fill="white"/>
+<text x="40" y="49" font-size="28" text-anchor="start" font-weight="650">图 2　员工查询资料的调用时序</text>
+<rect x="15" y="84" width="230" height="55" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="130.0" y="118.5" font-size="20" text-anchor="middle" font-weight="600">VitaClaw Host</text>
+<path d="M130 139 V568" stroke="#a8b6c4" stroke-dasharray="5 5"/>
+<rect x="318" y="84" width="230" height="55" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="433.0" y="118.5" font-size="20" text-anchor="middle" font-weight="600">网关（含身份适配）</text>
+<path d="M433 139 V568" stroke="#a8b6c4" stroke-dasharray="5 5"/>
+<rect x="626" y="84" width="230" height="55" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="741.0" y="118.5" font-size="20" text-anchor="middle" font-weight="600">身份与岗位来源</text>
+<path d="M741 139 V568" stroke="#a8b6c4" stroke-dasharray="5 5"/>
+<rect x="945" y="84" width="230" height="55" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="1060.0" y="118.5" font-size="20" text-anchor="middle" font-weight="600">业务 REST API</text>
+<path d="M1060 139 V568" stroke="#a8b6c4" stroke-dasharray="5 5"/>
+<path d="M130 200 H433" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<text x="281.5" y="190" font-size="17" text-anchor="middle" font-weight="400">① tools/call · 员工凭据</text>
+<path d="M433 265 H741" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<text x="587.0" y="255" font-size="17" text-anchor="middle" font-weight="400">② 查验员工身份及角色</text>
+<path d="M741 328 H433" fill="none" stroke="#168154" stroke-width="2.4" marker-end="url(#ret)"/>
+<text x="587.0" y="318" font-size="17" text-anchor="middle" font-weight="400">③ 返回主体及角色</text>
+<text x="448" y="375" font-size="17" text-anchor="start" font-weight="600">④ 校验工具许可，执行限流</text>
+<path d="M433 422 H1060" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<text x="746.5" y="412" font-size="17" text-anchor="middle" font-weight="400">⑤ GET /api/materials · 系统凭据及可信员工主体</text>
+<path d="M1060 487 H433" fill="none" stroke="#168154" stroke-width="2.4" marker-end="url(#ret)"/>
+<text x="746.5" y="477" font-size="17" text-anchor="middle" font-weight="400">⑥ 检查申请归属，返回资料清单</text>
+<path d="M433 552 H130" fill="none" stroke="#168154" stroke-width="2.4" marker-end="url(#ret)"/>
+<text x="281.5" y="542" font-size="17" text-anchor="middle" font-weight="400">⑦ 返回 MCP 工具结果</text>
+<path d="M45 611 h38" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<text x="93" y="616" font-size="15" text-anchor="start" font-weight="400">请求</text>
+<path d="M280 611 h38" fill="none" stroke="#168154" stroke-width="2.4" marker-end="url(#ret)"/>
+<text x="328" y="616" font-size="15" text-anchor="start" font-weight="400">返回</text>
+</svg>

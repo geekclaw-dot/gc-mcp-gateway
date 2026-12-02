@@ -1,0 +1,55 @@
+{
+  "gateway": {
+    "release": "2.2.5",
+    "image": "higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/all-in-one@sha256:9846006cb3cf2dafa942deab0e1d004ed30e219fbc9580438f9e3c58e7096422",
+    "verified_platform": "linux/arm64",
+    "envoy": "1.36.10",
+    "wasm_runtime": "envoy.wasm.runtime.v8"
+  },
+  "python": {
+    "image": "python@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f",
+    "version": "3.12.14",
+    "verified_platform": "linux/arm64",
+    "origin": "existing UAT image cache"
+  },
+  "keycloak": {
+    "image": "quay.io/keycloak/keycloak@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0",
+    "version": "26.8.2",
+    "verified_platform": "linux/arm64"
+  },
+  "plugins": [
+    {
+      "name": "mcp-server",
+      "version": "2.0.3",
+      "wasm_sha256": "7fd30274ecd5d52b5f3ec831368425b299a752f0565f4e8563f27cb82f07c687"
+    },
+    {
+      "name": "ext-auth",
+      "version": "2.0.3",
+      "wasm_sha256": "8b111ecd101183e285eecf631b3b25378f75b110c5302fa2517f0a5614b2f71a"
+    },
+    {
+      "name": "key-rate-limit",
+      "version": "2.0.0",
+      "wasm_sha256": "094192da73ede867eac11edf3f2bd2d4463d05d1cbfb1976f9b062ece809d998"
+    },
+    {
+      "name": "transformer",
+      "version": "2.0.3",
+      "wasm_sha256": "7296497f7dc1389bd7e98b931addf9b182e38f030a0dc16ea5e03d4cc7c8a47c"
+    }
+  ],
+  "target_os_validation": {
+    "Kylin V10 SP3 ARM64": "pending target machine",
+    "Kylin V10 SP3 AMD64": "pending target machine"
+  },
+  "openapi_converter": {
+    "module": "github.com/higress-group/openapi-to-mcpserver",
+    "version": "v1.0.0",
+    "commit": "d1c4cf0251030958a2422a3df070b7cc0bbbf8e4",
+    "go_version": "go1.25.14",
+    "builder_image": "golang@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59",
+    "binary_sha256": "87916ffab07aa440dbd51aab8cb2488b8ca0031df925839c6c3e1e85eef6510f",
+    "validation": "generated four tools and exercised through the real gateway"
+  }
+}

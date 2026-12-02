@@ -1,0 +1,46 @@
+{
+  "apiVersion": "networking.istio.io/v1alpha3",
+  "kind": "EnvoyFilter",
+  "metadata": {
+    "name": "mvp-backend-protection",
+    "namespace": "higress-system",
+    "resourceVersion": "2"
+  },
+  "spec": {
+    "workloadSelector": {
+      "labels": {
+        "app": "higress-gateway"
+      }
+    },
+    "configPatches": [
+      {
+        "applyTo": "CLUSTER",
+        "match": {
+          "context": "GATEWAY",
+          "cluster": {
+            "name": "outbound|8080||mvp-fixtures.dns"
+          }
+        },
+        "patch": {
+          "operation": "MERGE",
+          "value": {
+            "common_lb_config": {
+              "healthy_panic_threshold": {
+                "value": 0
+              }
+            },
+            "outlier_detection": {
+              "consecutive_5xx": 2,
+              "interval": "1s",
+              "base_ejection_time": "5s",
+              "max_ejection_time": "5s",
+              "max_ejection_percent": 100,
+              "enforcing_consecutive_5xx": 100,
+              "enforcing_success_rate": 0
+            }
+          }
+        }
+      }
+    ]
+  }
+}

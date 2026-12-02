@@ -1,0 +1,182 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "合成资料核查接口",
+    "version": "1.0.0",
+    "description": "仅供本地MVP验证，所有案例、材料和回执均为合成数据。"
+  },
+  "servers": [
+    {
+      "url": "http://fixtures.mcp.test:8080"
+    }
+  ],
+  "security": [
+    {
+      "SystemCredential": []
+    }
+  ],
+  "paths": {
+    "/api/materials": {
+      "get": {
+        "summary": "查询合成案例的资料清单",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "demo-001"
+              ]
+            },
+            "description": "合成案例编号，本例固定为demo-001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Synthetic materials list"
+          },
+          "400": {
+            "description": "Invalid case id"
+          },
+          "401": {
+            "description": "Missing or invalid system credential"
+          },
+          "500": {
+            "description": "Controlled synthetic backend failure"
+          }
+        },
+        "operationId": "get_materials"
+      }
+    },
+    "/api/supplement-status": {
+      "get": {
+        "summary": "查询合成案例的补件状态",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "demo-001"
+              ]
+            },
+            "description": "合成案例编号，本例固定为demo-001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Synthetic status"
+          },
+          "400": {
+            "description": "Invalid case id"
+          },
+          "401": {
+            "description": "Missing or invalid system credential"
+          },
+          "500": {
+            "description": "Controlled synthetic backend failure"
+          }
+        },
+        "operationId": "get_supplement_status"
+      }
+    },
+    "/api/supplement-requests": {
+      "post": {
+        "summary": "登记合成补件请求并返回幂等回执",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "operation_id",
+                  "case_id",
+                  "items"
+                ],
+                "properties": {
+                  "operation_id": {
+                    "type": "string",
+                    "description": "同一业务操作保持相同编号"
+                  },
+                  "case_id": {
+                    "type": "string",
+                    "enum": [
+                      "demo-001"
+                    ],
+                    "description": "合成案例编号，本例固定为demo-001"
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "description": "合成材料编码"
+                    },
+                    "description": "待补材料编码列表，例如mat-002"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created synthetic receipt"
+          },
+          "400": {
+            "description": "Invalid JSON or missing fields"
+          },
+          "401": {
+            "description": "Missing or invalid system credential"
+          },
+          "409": {
+            "description": "Operation id reused with a different payload"
+          }
+        },
+        "operationId": "register_supplement"
+      }
+    },
+    "/api/operations/{operation_id}": {
+      "get": {
+        "summary": "按操作号查询合成补件回执",
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "业务操作号，与登记请求中的operation_id一致"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Synthetic receipt"
+          },
+          "401": {
+            "description": "Missing or invalid system credential"
+          },
+          "404": {
+            "description": "Unknown operation"
+          }
+        },
+        "operationId": "get_operation"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "SystemCredential": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-System-Credential",
+        "description": "由网关配置系统访问凭据，并同时注入X-System-Code；不作为Agent工具入参。"
+      }
+    }
+  }
+}

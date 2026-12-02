@@ -1,0 +1,28 @@
+{
+  "platform_token": "__DISCOVERY_TOKEN__",
+  "tools": [
+    "get_materials",
+    "get_supplement_status",
+    "register_supplement",
+    "get_operation",
+    "alpha_lookup",
+    "beta_lookup"
+  ],
+  "roles": {
+    "reviewer": [
+      "get_materials",
+      "get_supplement_status",
+      "get_operation",
+      "alpha_lookup",
+      "beta_lookup"
+    ],
+    "approver": [
+      "get_materials",
+      "get_supplement_status",
+      "register_supplement",
+      "get_operation",
+      "alpha_lookup",
+      "beta_lookup"
+    ]
+  }
+}

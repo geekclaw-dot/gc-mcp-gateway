@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="470" viewBox="0 0 1200 470">
+<title>图 5　云端 Host 与网关主机 SP1 网关联调拓扑</title>
+<defs>
+<marker id="req" viewBox="0 0 10 8" markerWidth="9" markerHeight="7" refX="9" refY="4" orient="auto"><path d="M0 0 L10 4 L0 8 Z" fill="#2563eb"/></marker>
+<marker id="ctl" viewBox="0 0 10 8" markerWidth="9" markerHeight="7" refX="9" refY="4" orient="auto"><path d="M0 0 L10 4 L0 8 Z" fill="#68788d"/></marker>
+<marker id="ret" viewBox="0 0 10 8" markerWidth="9" markerHeight="7" refX="9" refY="4" orient="auto"><path d="M0 0 L10 4 L0 8 Z" fill="#168154"/></marker>
+</defs>
+<style>text {font-family: "PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;fill:#172c42}</style>
+<rect width="1200" height="470" fill="white"/>
+<text x="40" y="49" font-size="28" text-anchor="start" font-weight="650">图 5　云端 Host 与网关主机 SP1 网关联调拓扑</text>
+<rect x="35" y="93" width="310" height="305" rx="12" fill="#fafcfd" stroke="#9babb9" stroke-dasharray="6 5"/>
+<text x="49" y="120" font-size="17" text-anchor="start" font-weight="600">云端 · VitaClaw</text>
+<rect x="435" y="93" width="725" height="305" rx="12" fill="#fafcfd" stroke="#9babb9" stroke-dasharray="6 5"/>
+<text x="449" y="120" font-size="17" text-anchor="start" font-weight="600">网关主机 · 麒麟 V10 SP1 ARM64</text>
+<rect x="57" y="149" width="266" height="70" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="190.0" y="184.0" font-size="20" text-anchor="middle" font-weight="600">会议助理 / Host</text>
+<text x="190.0" y="207.0" font-size="16" text-anchor="middle" font-weight="400">员工会话与岗位绑定</text>
+<rect x="463" y="149" width="209" height="70" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="567.5" y="184.0" font-size="20" text-anchor="middle" font-weight="600">Caddy</text>
+<text x="567.5" y="207.0" font-size="16" text-anchor="middle" font-weight="400">HTTPS 入口</text>
+<rect x="796" y="149" width="335" height="70" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="963.5" y="184.0" font-size="20" text-anchor="middle" font-weight="600">员工网关</text>
+<text x="963.5" y="207.0" font-size="16" text-anchor="middle" font-weight="400">回环监听 · 独立运行时</text>
+<path d="M323 184 H463" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<text x="392" y="170" font-size="16" text-anchor="middle" font-weight="400">443 /mcp</text>
+<path d="M672 184 H796" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<text x="735" y="170" font-size="16" text-anchor="middle" font-weight="400">转发</text>
+<rect x="799" y="287" width="332" height="70" rx="8" fill="#ecf9f2" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="965.0" y="322.0" font-size="20" text-anchor="middle" font-weight="600">合成业务后端</text>
+<text x="965.0" y="345.0" font-size="16" text-anchor="middle" font-weight="400">资料查询、补件登记</text>
+<path d="M982 219 V287" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<text x="997" y="260" font-size="16" text-anchor="start" font-weight="400">REST</text>
+<rect x="58" y="287" width="265" height="70" rx="8" fill="#ecf9f2" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="190.5" y="322.0" font-size="20" text-anchor="middle" font-weight="600">员工身份与岗位接口</text>
+<text x="190.5" y="345.0" font-size="16" text-anchor="middle" font-weight="400">校验会话、查询本人岗位</text>
+<path d="M837 219 V257 H393 V323 H323" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<text x="576" y="247" font-size="16" text-anchor="middle" font-weight="400">员工网关回查 VitaClaw</text>
+<text x="40" y="440" font-size="17" text-anchor="start" font-weight="400">图示为验收期间的连接关系。联调结束后已撤回临时连接器、员工凭据与测试放行项。</text>
+</svg>

@@ -1,0 +1,59 @@
+{
+  "apiVersion": "extensions.higress.io/v1alpha1",
+  "kind": "WasmPlugin",
+  "metadata": {
+    "name": "transformer.mvp-sanitize",
+    "namespace": "higress-system",
+    "resourceVersion": "3"
+  },
+  "spec": {
+    "url": "http://localhost:8002/plugins/transformer/2.0.3/plugin.wasm",
+    "phase": "AUTHN",
+    "priority": 400,
+    "defaultConfigDisable": true,
+    "matchRules": [
+      {
+        "ingress": [
+          "mcp-mvp",
+          "mcp-vitaclaw",
+          "mcp-aggregate",
+          "mcp-aggregate-vitaclaw"
+        ],
+        "configDisable": false,
+        "config": {
+          "reqRules": [
+            {
+              "operate": "remove",
+              "headers": [
+                {
+                  "key": "Mcp-Method"
+                },
+                {
+                  "key": "Mcp-Name"
+                },
+                {
+                  "key": "x-envoy-allow-mcp-tools"
+                },
+                {
+                  "key": "x-mvp-user"
+                },
+                {
+                  "key": "x-mvp-principal-type"
+                },
+                {
+                  "key": "x-mvp-method"
+                },
+                {
+                  "key": "x-mvp-tool"
+                },
+                {
+                  "key": "x-mvp-limit-key"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

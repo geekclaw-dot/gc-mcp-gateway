@@ -1,0 +1,2450 @@
+#!/usr/bin/env python3
+"""Portable deployment entry for the compact MCP gateway package."""
+
+import argparse
+import copy
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+
+API_VERSION = "mcp-gateway/v1"
+PACKAGE_DIR = Path(__file__).resolve().parent
+ASSETS_DIR = PACKAGE_DIR / "assets"
+VERSIONS_FILE = ASSETS_DIR / "versions.json"
+SAFE_NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,34}[a-z0-9])?$")
+PLACEHOLDER_MARKERS = ("REPLACE_ME", "example.invalid")
+USER_A_ID = "00000000-0000-4000-8000-00000000000a"
+USER_B_ID = "00000000-0000-4000-8000-00000000000b"
+SECRET_FILES = (
+    "platform-token",
+    "backend-credential",
+    "alpha-source-token",
+    "beta-source-token",
+    "forged-marker",
+    "oidc-client-secret",
+    "keycloak-admin.env",
+    "demo-users.json",
+    "policy.json",
+    "object-acl.json",
+    "realm.json",
+)
+
+
+class PackageError(Exception):
+    pass
+
+
+def load_json(path):
+    try:
+        with Path(path).open("r", encoding="utf-8") as stream:
+            return json.load(stream)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise PackageError("cannot read JSON %s: %s" % (path, error))
+
+
+def dump_json(value):
+    return json.dumps(value, indent=2, sort_keys=True) + "\n"
+
+
+def atomic_write(path, text, mode):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name("." + path.name + ".tmp")
+    with temporary.open("w", encoding="utf-8", newline="\n") as stream:
+        stream.write(text)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.chmod(str(temporary), mode)
+    os.replace(str(temporary), str(path))
+
+
+def write_json(path, value, mode=0o600):
+    atomic_write(path, dump_json(value), mode)
+
+
+def read_private_text(path):
+    path = Path(path)
+    try:
+        value = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise PackageError("required secret file is unreadable: %s" % path)
+    if not value or "\x00" in value:
+        raise PackageError("required secret file is empty or invalid: %s" % path)
+    return value
+
+
+def secret_text(path):
+    return read_private_text(path).rstrip("\r\n")
+
+
+def default_state_dir(project):
+    root = os.environ.get("XDG_STATE_HOME")
+    if root:
+        return Path(root) / "mcp-gateway" / project
+    return Path.home() / ".local" / "state" / "mcp-gateway" / project
+
+
+def state_dir_for(config, requested):
+    state = Path(requested).expanduser() if requested else default_state_dir(config["project"])
+    return state.resolve()
+
+
+def validate_name(value, label):
+    if not isinstance(value, str) or not SAFE_NAME.fullmatch(value):
+        raise PackageError("%s must be a lowercase DNS label of at most 36 characters" % label)
+
+
+def reject_placeholders(value, path="config"):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            reject_placeholders(item, path + "." + str(key))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            reject_placeholders(item, "%s[%d]" % (path, index))
+    elif isinstance(value, str):
+        if any(marker in value for marker in PLACEHOLDER_MARKERS):
+            raise PackageError("%s still contains a template placeholder" % path)
+
+
+def load_config(path):
+    config = load_json(path)
+    if not isinstance(config, dict):
+        raise PackageError("config must be a JSON object")
+    required = {
+        "api_version",
+        "project",
+        "release",
+        "bind_address",
+        "console_bind_address",
+        "keycloak_public_url",
+        "platform",
+        "namespace",
+        "gateway_namespace",
+        "auth",
+        "keycloak",
+        "gateway",
+        "kubernetes",
+        "images",
+    }
+    missing = sorted(required - set(config))
+    unknown = sorted(set(config) - required - {"keycloak_bind_address"})
+    if missing:
+        raise PackageError("config missing fields: %s" % ", ".join(missing))
+    if unknown:
+        raise PackageError("config contains unknown fields: %s" % ", ".join(unknown))
+    reject_placeholders(config)
+    if config["api_version"] != API_VERSION:
+        raise PackageError("unsupported api_version")
+    validate_name(config["project"], "project")
+    validate_name(config["namespace"], "namespace")
+    validate_name(config["gateway_namespace"], "gateway_namespace")
+    if (
+        not isinstance(config["release"], str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", config["release"])
+    ):
+        raise PackageError("release must be a valid image tag")
+    if config["platform"] not in ("linux/arm64", "linux/amd64"):
+        raise PackageError("platform must be linux/arm64 or linux/amd64")
+    for field in ("bind_address", "console_bind_address"):
+        value = config[field]
+        if not isinstance(value, str) or not value.strip() or any(char.isspace() for char in value):
+            raise PackageError("%s must be a non-empty bind address" % field)
+    try:
+        keycloak_public = urllib.parse.urlsplit(config["keycloak_public_url"])
+        keycloak_port = keycloak_public.port
+    except (TypeError, ValueError):
+        raise PackageError("keycloak_public_url must be a valid URL")
+    if (
+        keycloak_public.scheme not in ("http", "https")
+        or not keycloak_public.hostname
+        or keycloak_public.username
+        or keycloak_public.password
+        or keycloak_public.path not in ("", "/")
+        or keycloak_public.query
+        or keycloak_public.fragment
+    ):
+        raise PackageError("keycloak_public_url must be an HTTP(S) origin")
+    if not 1 <= (keycloak_port or (443 if keycloak_public.scheme == "https" else 80)) <= 65535:
+        raise PackageError("keycloak_public_url has an invalid port")
+
+    auth = config["auth"]
+    if not isinstance(auth, dict) or auth.get("mode") not in (
+        "oidc-introspection",
+        "vitaclaw-session",
+    ):
+        raise PackageError("auth.mode is unsupported")
+    auth_allowed = {
+        "mode",
+        "issuer",
+        "introspection_url",
+        "client_id",
+        "client_secret_file",
+        "validate_url",
+        "persona_url",
+        "agent_id",
+    }
+    unknown_auth = sorted(set(auth) - auth_allowed)
+    if unknown_auth:
+        raise PackageError("auth contains unknown fields: %s" % ", ".join(unknown_auth))
+    if auth["mode"] == "oidc-introspection":
+        for field in ("issuer", "introspection_url", "client_id"):
+            if not isinstance(auth.get(field), str) or not auth[field]:
+                raise PackageError("auth.%s is required" % field)
+    else:
+        for field in ("validate_url", "persona_url", "agent_id"):
+            if not isinstance(auth.get(field), str) or not auth[field]:
+                raise PackageError("auth.%s is required" % field)
+
+    keycloak = config["keycloak"]
+    if not isinstance(keycloak, dict) or not isinstance(keycloak.get("enabled"), bool):
+        raise PackageError("keycloak.enabled must be boolean")
+    if set(keycloak) - {"enabled", "realm"}:
+        raise PackageError("keycloak contains unknown fields")
+    if keycloak["enabled"]:
+        validate_name(keycloak.get("realm", ""), "keycloak.realm")
+        expected_issuer = (
+            config["keycloak_public_url"].rstrip("/")
+            + "/realms/"
+            + keycloak["realm"]
+        )
+        if auth["mode"] != "oidc-introspection":
+            raise PackageError("demo Keycloak requires oidc-introspection auth")
+        if auth["issuer"].rstrip("/") != expected_issuer:
+            raise PackageError("auth.issuer must match keycloak_public_url and realm")
+
+    gateway = config["gateway"]
+    if set(gateway) != {"port", "console_port"}:
+        raise PackageError("gateway must contain port and console_port")
+    for field in ("port", "console_port"):
+        if type(gateway[field]) is not int or not 1 <= gateway[field] <= 65535:
+            raise PackageError("gateway.%s must be a valid port" % field)
+
+    kubernetes = config["kubernetes"]
+    if set(kubernetes) != {"gateway_service_type", "storage_size", "storage_class"}:
+        raise PackageError("kubernetes fields are invalid")
+    if not isinstance(kubernetes["storage_size"], str) or not kubernetes["storage_size"]:
+        raise PackageError("kubernetes.storage_size is required")
+    if not isinstance(kubernetes["storage_class"], str):
+        raise PackageError("kubernetes.storage_class must be a string")
+    if kubernetes["gateway_service_type"] not in ("ClusterIP", "NodePort", "LoadBalancer"):
+        raise PackageError("kubernetes.gateway_service_type is unsupported")
+
+    images = config["images"]
+    if not isinstance(images, dict) or set(images) - {"gateway", "python", "keycloak", "runtime", "dynamic"}:
+        raise PackageError("images contains unknown fields")
+    for alias, reference in images.items():
+        if not isinstance(reference, str) or not reference or " " in reference:
+            raise PackageError("images.%s must be an image reference" % alias)
+        if reference.startswith("localhost/") or reference.startswith("127.0.0.1/"):
+            raise PackageError("images.%s cannot use a localhost registry" % alias)
+    return config
+
+
+def resolved_images(config):
+    versions = load_json(VERSIONS_FILE)
+    images = {
+        "gateway": versions["gateway"]["image"],
+        "python": versions["python"]["image"],
+        "keycloak": versions["keycloak"]["image"],
+        "runtime": "mcp-gateway-runtime:" + config["release"],
+        "dynamic": "mcp-gateway-dynamic:" + config["release"],
+    }
+    images.update(config["images"])
+    return images, versions
+
+
+def ensure_dir(path):
+    path = Path(path)
+    try:
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(str(path), 0o700)
+    except OSError as error:
+        raise PackageError("cannot create private state directory: %s" % error)
+
+
+def ensure_secret(path, generator):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if path.exists():
+        os.chmod(str(path), 0o600)
+        if not path.is_file() or path.stat().st_size == 0:
+            raise PackageError("secret path is not a non-empty file: %s" % path)
+        return
+    value = generator()
+    atomic_write(path, value, 0o600)
+
+
+def generate_random():
+    return secrets.token_urlsafe(36)
+
+
+def user_secrets(path):
+    if not Path(path).exists():
+        value = {
+            "reviewer": {"username": "demo-reviewer", "password": secrets.token_urlsafe(24)},
+            "approver": {"username": "demo-approver", "password": secrets.token_urlsafe(24)},
+        }
+        write_json(path, value, 0o600)
+    data = load_json(path)
+    os.chmod(str(path), 0o600)
+    return data
+
+
+def realm_document(config, oidc_secret, users):
+    realm = config["keycloak"]["realm"]
+    return {
+        "realm": realm,
+        "enabled": True,
+        "registrationAllowed": False,
+        "resetPasswordAllowed": False,
+        "rememberMe": False,
+        "clients": [{
+            "clientId": config["auth"]["client_id"],
+            "enabled": True,
+            "protocol": "openid-connect",
+            "publicClient": False,
+            "clientAuthenticatorType": "client-secret",
+            "secret": oidc_secret,
+            "standardFlowEnabled": False,
+            "directAccessGrantsEnabled": True,
+            "serviceAccountsEnabled": False,
+            "protocolMappers": [
+                {
+                    "name": "realm-roles",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-usermodel-realm-role-mapper",
+                    "config": {
+                        "multivalued": "true",
+                        "claim.name": "realm_access.roles",
+                        "jsonType.label": "String",
+                        "id.token.claim": "true",
+                        "access.token.claim": "true",
+                        "userinfo.token.claim": "true",
+                        "introspection.token.claim": "true",
+                    },
+                },
+                {
+                    "name": "mcp-gateway-audience",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-audience-mapper",
+                    "config": {
+                        "included.client.audience": config["auth"]["client_id"],
+                        "access.token.claim": "true",
+                        "id.token.claim": "false",
+                        "introspection.token.claim": "true",
+                    },
+                },
+            ],
+        }],
+        "roles": {
+            "realm": [
+                {"name": "reviewer"},
+                {"name": "approver"},
+            ]
+        },
+        "users": [
+            {
+                "id": USER_A_ID,
+                "username": users["reviewer"]["username"],
+                "firstName": "Reviewer",
+                "lastName": "Demo",
+                "email": "demo-reviewer@example.invalid",
+                "enabled": True,
+                "emailVerified": True,
+                "requiredActions": [],
+                "credentials": [{
+                    "type": "password",
+                    "value": users["reviewer"]["password"],
+                    "temporary": False,
+                }],
+                "realmRoles": ["reviewer"],
+            },
+            {
+                "id": USER_B_ID,
+                "username": users["approver"]["username"],
+                "firstName": "Approver",
+                "lastName": "Demo",
+                "email": "demo-approver@example.invalid",
+                "enabled": True,
+                "emailVerified": True,
+                "requiredActions": [],
+                "credentials": [{
+                    "type": "password",
+                    "value": users["approver"]["password"],
+                    "temporary": False,
+                }],
+                "realmRoles": ["approver"],
+            },
+        ],
+    }
+
+
+def validate_policy_file(path):
+    source = PACKAGE_DIR / "sources" / "auth" / "server.py"
+    spec = importlib.util.spec_from_file_location("mcp_gateway_auth_contract", str(source))
+    if spec is None or spec.loader is None:
+        raise PackageError("cannot load auth policy validator")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        module.load_policy(path)
+    except Exception as error:
+        raise PackageError(
+            "policy template is invalid: %s" % error.__class__.__name__
+        )
+
+
+def initialize_state(config, state):
+    if PACKAGE_DIR == state or PACKAGE_DIR in state.parents:
+        raise PackageError("state directory must be outside the package")
+    ensure_dir(state)
+    stored_config = state / "config.json"
+    if stored_config.is_file():
+        stored = load_json(stored_config)
+        if stored.get("project") != config["project"]:
+            raise PackageError("state belongs to a different project")
+    if config["auth"].get("client_secret_file"):
+        external = Path(config["auth"]["client_secret_file"]).expanduser()
+        if not external.is_file() or not secret_text(external):
+            raise PackageError("auth.client_secret_file is missing or unreadable")
+    secret_dir = state / "secrets"
+    ensure_dir(secret_dir)
+    atomic_write(stored_config, dump_json(config), 0o600)
+
+    for name in ("platform-token", "backend-credential", "alpha-source-token",
+                 "beta-source-token", "forged-marker", "oidc-client-secret"):
+        ensure_secret(secret_dir / name, generate_random)
+    if config["auth"].get("client_secret_file"):
+        atomic_write(
+            secret_dir / "oidc-client-secret",
+            secret_text(external) + "\n",
+            0o600,
+        )
+    admin_value = (
+        "KC_BOOTSTRAP_ADMIN_USERNAME=mcpadmin\n"
+        "KC_BOOTSTRAP_ADMIN_PASSWORD=" + secrets.token_urlsafe(24) + "\n"
+    )
+    ensure_secret(secret_dir / "keycloak-admin.env", lambda: admin_value)
+    users = None
+    if config["keycloak"]["enabled"]:
+        realm_path = secret_dir / "realm.json"
+        users_path = secret_dir / "demo-users.json"
+        if realm_path.is_file() and not users_path.is_file():
+            raise PackageError("demo-users.json is missing while realm.json exists")
+        users = user_secrets(secret_dir / "demo-users.json")
+
+    policy = load_json(ASSETS_DIR / "policy.template.json")
+    policy["platform_token"] = secret_text(secret_dir / "platform-token")
+    write_json(secret_dir / "policy.json", policy, 0o600)
+    validate_policy_file(secret_dir / "policy.json")
+    write_json(
+        secret_dir / "object-acl.json",
+        {
+            USER_A_ID: ["demo-001", "demo-002"],
+            USER_B_ID: ["demo-001", "demo-002"],
+        },
+        0o600,
+    )
+    if config["keycloak"]["enabled"]:
+        if not realm_path.exists():
+            realm = realm_document(
+                config,
+                secret_text(secret_dir / "oidc-client-secret"),
+                users,
+            )
+            write_json(realm_path, realm, 0o600)
+        else:
+            os.chmod(str(realm_path), 0o600)
+
+
+def assert_secret_state(config, state):
+    if not state.is_dir():
+        raise PackageError("state is not initialized; run init")
+    if stat.S_IMODE(state.stat().st_mode) != 0o700:
+        raise PackageError("state directory must have mode 0700")
+    required = set(SECRET_FILES)
+    if not config["keycloak"]["enabled"]:
+        required.discard("realm.json")
+        required.discard("keycloak-admin.env")
+        required.discard("demo-users.json")
+    if config["auth"]["mode"] != "oidc-introspection":
+        required.discard("oidc-client-secret")
+    for name in required:
+        path = state / "secrets" / name
+        if not path.is_file() or path.stat().st_size == 0:
+            raise PackageError("required generated secret is missing: %s" % name)
+        if stat.S_IMODE(path.stat().st_mode) != 0o600:
+            raise PackageError("generated secret must have mode 0600: %s" % name)
+        if name == "backend-credential":
+            value = path.read_bytes()
+            if b"\n" in value or b"\r" in value:
+                raise PackageError("backend credential must not contain a line break")
+
+
+def container_environment(config, state):
+    auth = config["auth"]
+    base = {
+        "PYTHONUNBUFFERED": "1",
+    }
+    if auth["mode"] == "oidc-introspection":
+        base["OIDC_CLIENT_SECRET_FILE"] = "/run/secrets/oidc-client-secret"
+    return base
+
+
+def auth_command(config):
+    auth = config["auth"]
+    command = [
+        "python",
+        "/app/auth/server.py",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080",
+        "--policy",
+        "/run/secrets/policy.json",
+        "--verification-mode",
+        auth["mode"],
+    ]
+    if auth["mode"] == "oidc-introspection":
+        command.extend([
+            "--sso-url",
+            auth["introspection_url"],
+            "--oidc-client-id",
+            auth["client_id"],
+        ])
+    else:
+        command.extend([
+            "--sso-url",
+            auth["validate_url"],
+            "--persona-url",
+            auth["persona_url"],
+            "--agent-id",
+            auth["agent_id"],
+        ])
+    return command
+
+
+def keycloak_public_base(config):
+    return config["keycloak_public_url"].rstrip("/")
+
+
+def keycloak_public_port(config):
+    parsed = urllib.parse.urlsplit(keycloak_public_base(config))
+    return parsed.port or (443 if parsed.scheme == "https" else 80)
+
+
+def keycloak_command(config):
+    return [
+        "start-dev",
+        "--import-realm",
+        "--hostname=" + keycloak_public_base(config),
+        "--hostname-backchannel-dynamic=true",
+    ]
+
+
+def keycloak_token_url(config):
+    return (
+        keycloak_public_base(config)
+        + "/realms/"
+        + config["keycloak"]["realm"]
+        + "/protocol/openid-connect/token"
+    )
+
+
+def compose_document(config, state, images):
+    auth = config["auth"]
+    services = {}
+    if config["keycloak"]["enabled"]:
+        services["keycloak"] = {
+            "image": images["keycloak"],
+            "platform": config["platform"],
+            "command": keycloak_command(config),
+            "env_file": ["./secrets/keycloak-admin.env"],
+            "ports": [
+                "%s:%d:8080" % (
+                    config.get("keycloak_bind_address", "127.0.0.1"),
+                    keycloak_public_port(config),
+                )
+            ],
+            "volumes": [
+                "./secrets/realm.json:/opt/keycloak/data/import/realm.json:ro"
+            ],
+            "restart": "unless-stopped",
+        }
+
+    services["fixtures"] = {
+        "image": images["runtime"],
+        "command": [
+            "python",
+            "/app/fixtures/server.py",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8080",
+            "--object-acl",
+            "/run/secrets/object-acl.json",
+        ],
+        "environment": {"SYSTEM_CREDENTIAL_FILE": "/run/secrets/backend-credential"},
+        "volumes": [
+            "./secrets/backend-credential:/run/secrets/backend-credential:ro",
+            "./secrets/object-acl.json:/run/secrets/object-acl.json:ro",
+        ],
+        "networks": {
+            "default": {"aliases": ["fixtures.mcp.test"]},
+        },
+        "restart": "unless-stopped",
+    }
+    auth_service = {
+        "image": images["runtime"],
+        "command": auth_command(config),
+        "environment": container_environment(config, state),
+        "volumes": [
+            "./secrets/policy.json:/run/secrets/policy.json:ro",
+        ],
+        "networks": {
+            "default": {"aliases": ["auth.mcp.test"]},
+        },
+        "restart": "unless-stopped",
+    }
+    if auth["mode"] == "oidc-introspection":
+        auth_service["volumes"].append(
+            "./secrets/oidc-client-secret:/run/secrets/oidc-client-secret:ro"
+        )
+    services["auth"] = auth_service
+
+    for source in ("alpha", "beta"):
+        services[source] = {
+            "image": images["dynamic"],
+            "command": ["python", "/app/source/mock_upstream.py"],
+            "environment": {
+                "SOURCE_NAME": source,
+                "SOURCE_TOKEN_FILE": "/run/secrets/source-token",
+                "FORGED_MARKER_FILE": "/run/secrets/forged-marker",
+            },
+            "volumes": [
+                "./secrets/%s-source-token:/run/secrets/source-token:ro" % source,
+                "./secrets/forged-marker:/run/secrets/forged-marker:ro",
+            ],
+            "restart": "unless-stopped",
+        }
+    services["aggregate"] = {
+        "image": images["dynamic"],
+        "command": ["python", "/app/source/aggregator.py"],
+        "environment": {
+            "ALPHA_MCP_URL": "http://alpha:8000/mcp",
+            "BETA_MCP_URL": "http://beta:8000/mcp",
+            "ALPHA_SOURCE_TOKEN_FILE": "/run/secrets/alpha-source-token",
+            "BETA_SOURCE_TOKEN_FILE": "/run/secrets/beta-source-token",
+        },
+        "volumes": [
+            "./secrets/alpha-source-token:/run/secrets/alpha-source-token:ro",
+            "./secrets/beta-source-token:/run/secrets/beta-source-token:ro",
+        ],
+        "networks": {
+            "default": {"aliases": ["mcp-aggregate.mcp.test"]},
+        },
+        "depends_on": ["alpha", "beta"],
+        "restart": "unless-stopped",
+    }
+    services["gateway"] = {
+        "image": images["gateway"],
+        "environment": {"GATEWAY_CONCURRENCY": "2"},
+        "platform": config["platform"],
+        "ports": [
+            "%s:%d:8080" % (config["bind_address"], config["gateway"]["port"]),
+            "%s:%d:8001" % (
+                config["console_bind_address"],
+                config["gateway"]["console_port"],
+            ),
+        ],
+        "volumes": [
+            "gateway-data:/data",
+            "./secrets/backend-credential:/data/mcp-secrets/backend.value:ro",
+            "./gateway:/data/gateway:ro",
+        ],
+        "depends_on": ["auth", "fixtures", "aggregate"],
+        "restart": "unless-stopped",
+    }
+    return {
+        "name": config["project"],
+        "services": services,
+        "volumes": {"gateway-data": {}},
+    }
+
+
+def asset(name):
+    return load_json(ASSETS_DIR / "gateway" / name)
+
+
+def replace_text(value, replacements):
+    if isinstance(value, dict):
+        return {key: replace_text(item, replacements) for key, item in value.items()}
+    if isinstance(value, list):
+        return [replace_text(item, replacements) for item in value]
+    if isinstance(value, str):
+        for old, new in replacements.items():
+            value = value.replace(old, new)
+    return value
+
+
+def set_metadata(document, name, namespace):
+    document.setdefault("metadata", {})
+    document["metadata"]["name"] = name
+    document["metadata"]["namespace"] = namespace
+    for key in ("creationTimestamp", "resourceVersion", "uid", "generation"):
+        document["metadata"].pop(key, None)
+    document["metadata"].pop("annotations", None)
+    return document
+
+
+def plugin_ingress_rules(resource, ingress_names):
+    for rule in resource.get("spec", {}).get("matchRules", []):
+        rule["ingress"] = list(ingress_names)
+
+
+def render_gateway(config, target):
+    project = config["project"]
+    logical_namespace = "higress-system"
+    app_namespace = config["namespace"]
+    if target == "compose":
+        fixtures_domain = "fixtures.mcp.test"
+        auth_domain = "auth.mcp.test"
+        aggregate_domain = "mcp-aggregate.mcp.test"
+    else:
+        fixtures_domain = "fixtures.%s.svc.cluster.local" % app_namespace
+        auth_domain = "auth.%s.svc.cluster.local" % app_namespace
+        aggregate_domain = "aggregate.%s.svc.cluster.local" % app_namespace
+    route_mcp = project + "-mcp"
+    route_aggregate = project + "-aggregate"
+    names = {
+        "mcp": route_mcp,
+        "aggregate": route_aggregate,
+        "mcp_server": project + "-mcp-server",
+        "ext_auth": project + "-ext-auth",
+        "ext_auth_aggregate": project + "-ext-auth-aggregate",
+        "rate": project + "-rate-limit",
+        "transformer": project + "-transformer",
+        "credential": project + "-backend-credential",
+        "audit": project + "-backend-audit",
+        "protection": project + "-backend-protection",
+        "config": "higress-config",
+    }
+    replacements = {
+        "http://fixtures.mcp.test:8080": "http://%s:8080" % fixtures_domain,
+        "__DEMO_USER_A_UUID__": USER_A_ID,
+        "__DEMO_USER_B_UUID__": USER_B_ID,
+    }
+    documents = []
+
+    ingress = replace_text(asset("ingress-mcp.json"), replacements)
+    set_metadata(ingress, names["mcp"], logical_namespace)
+    ingress["metadata"]["annotations"] = {
+        "higress.io/destination": "mvp-fixtures.dns:8080",
+        "higress.io/request-header-control-remove": "Authorization",
+        "higress.io/proxy-next-upstream": "off",
+        "higress.io/timeout": "5",
+    }
+    documents.append(ingress)
+
+    ingress_aggregate = replace_text(asset("ingress-aggregate.json"), replacements)
+    set_metadata(ingress_aggregate, names["aggregate"], logical_namespace)
+    ingress_aggregate["metadata"]["annotations"] = {
+        "higress.io/destination": "mvp-aggregate.dns:8000",
+        "higress.io/request-header-control-remove": "Authorization",
+        "higress.io/proxy-next-upstream": "off",
+        "higress.io/rewrite-target": "/mcp",
+        "higress.io/timeout": "30",
+    }
+    ingress_aggregate["spec"]["rules"][0]["http"]["paths"][0]["path"] = (
+        "/" + project + "/aggregate/mcp"
+    )
+    documents.append(ingress_aggregate)
+
+    bridge = set_metadata(asset("mcpbridge.json"), "default", logical_namespace)
+    bridge["spec"]["registries"] = [
+        {"name": "higress-console", "type": "static", "domain": "127.0.0.1:8001", "port": 80},
+        {"name": "mvp-fixtures", "type": "dns", "domain": fixtures_domain, "port": 8080},
+        {"name": "mvp-auth", "type": "dns", "domain": auth_domain, "port": 8080},
+        {"name": "mvp-aggregate", "type": "dns", "domain": aggregate_domain, "port": 8000},
+    ]
+    documents.append(bridge)
+
+    mcp_server = set_metadata(
+        replace_text(asset("mcp-server.json"), replacements),
+        names["mcp_server"],
+        logical_namespace,
+    )
+    plugin_ingress_rules(mcp_server, [names["mcp"]])
+    mcp_server["spec"]["defaultConfigDisable"] = True
+    mcp_server["spec"]["matchRules"][0]["config"]["server"]["name"] = project
+    documents.append(mcp_server)
+
+    def ext_auth(filename, resource_name, route_name):
+        resource = set_metadata(asset(filename), resource_name, logical_namespace)
+        plugin_ingress_rules(resource, [route_name])
+        endpoint = resource["spec"]["matchRules"][0]["config"]["http_service"]["endpoint"]
+        endpoint["service_name"] = "mvp-auth.dns"
+        endpoint["service_host"] = auth_domain
+        return resource
+
+    documents.append(ext_auth("ext-auth.json", names["ext_auth"], names["mcp"]))
+    documents.append(
+        ext_auth("ext-auth-aggregate.json", names["ext_auth_aggregate"], names["aggregate"])
+    )
+
+    rate = set_metadata(asset("key-rate-limit.json"), names["rate"], logical_namespace)
+    plugin_ingress_rules(rate, [names["mcp"], names["aggregate"]])
+    rate = replace_text(rate, replacements)
+    documents.append(rate)
+
+    transformer = set_metadata(asset("transformer.json"), names["transformer"], logical_namespace)
+    plugin_ingress_rules(transformer, [names["mcp"], names["aggregate"]])
+    documents.append(transformer)
+
+    credential = set_metadata(
+        replace_text(
+            asset("backend-credential.json"),
+            {"/data/mvp-secrets/": "/data/mcp-secrets/"},
+        ),
+        names["credential"],
+        logical_namespace,
+    )
+    credential["spec"]["configPatches"][0]["match"]["listener"]["filterChain"]["filter"][
+        "subFilter"
+    ]["name"] = "extensions.istio.io/wasmplugin/%s.%s" % (
+        logical_namespace,
+        names["mcp_server"],
+    )
+    credential["spec"]["configPatches"][1]["match"]["routeConfiguration"]["vhost"][
+        "route"
+    ]["name"] = names["mcp"]
+    credential["spec"]["configPatches"] = credential["spec"]["configPatches"][:2]
+    documents.append(credential)
+
+    audit = set_metadata(asset("backend-audit.json"), names["audit"], logical_namespace)
+    for patch in audit["spec"]["configPatches"]:
+        subfilter = patch["match"]["listener"]["filterChain"]["filter"]["subFilter"]
+        subfilter["name"] = "extensions.istio.io/wasmplugin/%s.%s" % (
+            logical_namespace,
+            names["mcp_server"],
+        )
+        patch["patch"]["value"]["name"] = "envoy.filters.http.lua." + project + "-" + (
+            "request-trace"
+            if patch["patch"]["value"]["name"].endswith("request-trace")
+            else "audit"
+        )
+    documents.append(audit)
+
+    protection = set_metadata(
+        asset("backend-protection.json"), names["protection"], logical_namespace
+    )
+    protection["spec"]["configPatches"][0]["match"]["cluster"]["name"] = (
+        "outbound|8080||mvp-fixtures.dns"
+    )
+    documents.append(protection)
+
+    higress = set_metadata(asset("higress-config.json"), names["config"], logical_namespace)
+    documents.append(higress)
+    return documents
+
+
+def render_documents(config, state, target="all"):
+    images, versions = resolved_images(config)
+    result = {"images": images, "versions": versions}
+    if target in ("all", "compose"):
+        result["compose"] = compose_document(config, state, images)
+        result["gateway_compose"] = render_gateway(config, "compose")
+    if target in ("all", "kubernetes"):
+        result["kubernetes"] = kubernetes_documents(config, state, images, versions)
+    return result
+
+
+def gateway_file_map(documents):
+    groups = {
+        "ConfigMap": "configmaps",
+        "McpBridge": "mcpbridges",
+        "WasmPlugin": "wasmplugins",
+        "EnvoyFilter": "envoyfilters",
+        "Ingress": "ingresses",
+    }
+    files = {}
+    for document in documents:
+        kind = document.get("kind")
+        if kind not in groups:
+            continue
+        name = document.get("metadata", {}).get("name")
+        if not name:
+            raise PackageError("gateway resource is missing metadata.name")
+        files[groups[kind] + "/" + name + ".yaml"] = dump_json(document)
+        if kind == "ConfigMap" and "mesh" in document.get("data", {}):
+            files["mesh"] = document["data"]["mesh"] + "\n"
+    return files
+
+
+def write_gateway_bundle(state, documents):
+    gateway_dir = state / "gateway"
+    if gateway_dir.exists():
+        shutil.rmtree(str(gateway_dir))
+    ensure_dir(gateway_dir)
+    files = gateway_file_map(documents)
+    for relative, text in files.items():
+        atomic_write(gateway_dir / relative, text, 0o600)
+    listing = {"kind": "List", "apiVersion": "v1", "items": documents}
+    write_json(gateway_dir / "k8s-list.json", listing, 0o600)
+    return {
+        name: hashlib.sha256(text.encode("utf-8")).hexdigest()
+        for name, text in files.items()
+    }
+
+
+def render_state(config, state, target="all"):
+    assert_secret_state(config, state)
+    docs = render_documents(config, state, target)
+    images = docs["images"]
+    versions = docs["versions"]
+    if "compose" in docs:
+        write_json(state / "compose.yaml", docs["compose"], 0o600)
+        write_gateway_bundle(state, docs["gateway_compose"])
+    if "kubernetes" in docs:
+        k8s = {"apiVersion": "v1", "kind": "List", "items": docs["kubernetes"]}
+        write_json(state / "k8s.yaml", k8s, 0o600)
+    manifest = {
+        "api_version": API_VERSION,
+        "project": config["project"],
+        "release": config["release"],
+        "platform": config["platform"],
+        "images": images,
+        "plugin_versions": versions["plugins"],
+        "validation": {
+            "offline_render": "PASS",
+            "compose_runtime": "NOT_RUN",
+            "kubernetes_runtime": "NOT_RUN",
+            "kylin_target_machine": "NOT_RUN",
+            "amd64": "NOT_RUN",
+        },
+    }
+    write_json(state / "manifest.json", manifest, 0o600)
+
+
+def command_env():
+    env = os.environ.copy()
+    env["COMPOSE_ANSI"] = "never"
+    return env
+
+
+def run(command):
+    try:
+        status = subprocess.call(command, env=command_env())
+    except OSError as error:
+        raise PackageError("cannot execute %s: %s" % (command[0], error))
+    if status != 0:
+        raise PackageError("command failed with status %d: %s" % (status, " ".join(command)))
+
+
+def docker(context, *arguments):
+    if not context:
+        raise PackageError("--context is required; the global Docker context is never changed")
+    return ["docker", "--context", context] + list(arguments)
+
+
+def ensure_custom_images(config, images, context):
+    run(docker(context, "info", "--format", "{{.ServerVersion}}"))
+    runtime = docker(
+        context,
+        "build",
+        "--platform",
+        config["platform"],
+        "--build-arg",
+        "PYTHON_IMAGE=" + images["python"],
+        "-f",
+        str(PACKAGE_DIR / "images" / "runtime.Dockerfile"),
+        "-t",
+        images["runtime"],
+        str(PACKAGE_DIR),
+    )
+    dynamic = docker(
+        context,
+        "build",
+        "--platform",
+        config["platform"],
+        "-f",
+        str(PACKAGE_DIR / "sources" / "dynamic" / "Dockerfile"),
+        "-t",
+        images["dynamic"],
+        str(PACKAGE_DIR / "sources" / "dynamic"),
+    )
+    for alias, build in (("runtime", runtime), ("dynamic", dynamic)):
+        present = subprocess.run(
+            docker(context, "image", "inspect", images[alias]),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if present.returncode == 0:
+            continue
+        if alias in config["images"]:
+            run(docker(context, "pull", "--platform", config["platform"], images[alias]))
+        else:
+            run(build)
+
+
+def compose_base(config, state, context):
+    return docker(
+        context,
+        "compose",
+        "--project-name",
+        config["project"],
+        "--file",
+        str(state / "compose.yaml"),
+    )
+
+
+def sync_compose_gateway(config, state, context):
+    compose = compose_base(config, state, context)
+    run(
+        compose
+        + [
+            "exec",
+            "-T",
+            "gateway",
+            "sh",
+            "-c",
+            "mkdir -p /data/configmaps /data/mcpbridges /data/wasmplugins "
+            "/data/envoyfilters /data/ingresses /etc/istio/config",
+        ]
+    )
+    for directory in (
+        "configmaps",
+        "mcpbridges",
+        "wasmplugins",
+        "envoyfilters",
+        "ingresses",
+    ):
+        for path in sorted((state / "gateway" / directory).glob("*.yaml")):
+            run(
+                compose
+                + [
+                    "cp",
+                    str(path),
+                    "gateway:/data/%s/%s" % (directory, path.name),
+                ]
+            )
+    run(
+        compose
+        + [
+            "cp",
+            str(state / "gateway" / "mesh"),
+            "gateway:/etc/istio/config/mesh",
+        ]
+    )
+
+
+def restart_compose_gateway(config, state, context):
+    run(compose_base(config, state, context) + ["restart", "gateway"])
+
+
+def image_refs(config, images):
+    references = [images["gateway"], images["python"], images["runtime"], images["dynamic"]]
+    if config["keycloak"]["enabled"]:
+        references.append(images["keycloak"])
+    return references
+
+
+def image_role_map(config, images):
+    roles = {
+        images["gateway"]: "gateway",
+        images["python"]: "python",
+        images["runtime"]: "runtime",
+        images["dynamic"]: "dynamic",
+    }
+    if config["keycloak"]["enabled"]:
+        roles[images["keycloak"]] = "keycloak"
+    return roles
+
+
+def inspect_docker_images(context, references):
+    command = docker(context, "image", "inspect") + list(references)
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+        )
+    except OSError as error:
+        raise PackageError("cannot inspect images: %s" % error)
+    if result.returncode != 0:
+        raise PackageError("one or more expected images are not available")
+    try:
+        values = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        raise PackageError("docker image inspect returned invalid JSON")
+    if not isinstance(values, list) or len(values) != len(references):
+        raise PackageError("docker image inspect returned an unexpected image count")
+    inspected = {}
+    for reference, value in zip(references, values):
+        if not isinstance(value, dict):
+            raise PackageError("docker image inspect returned an invalid image")
+        inspected[reference] = value
+    return inspected
+
+
+def image_digest(reference, inspected):
+    if "@sha256:" in reference:
+        return reference.rsplit("@", 1)[1]
+    for repo_digest in inspected.get("RepoDigests") or []:
+        if isinstance(repo_digest, str) and "@sha256:" in repo_digest:
+            return repo_digest.rsplit("@", 1)[1]
+    image_id = inspected.get("Id")
+    if isinstance(image_id, str) and image_id.startswith("sha256:"):
+        return image_id
+    raise PackageError("cannot determine digest for image %s" % reference)
+
+
+def image_contract_records(config, images, inspected):
+    roles = image_role_map(config, images)
+    records = []
+    for reference in image_refs(config, images):
+        value = inspected[reference]
+        record_platform = "%s/%s" % (
+            value.get("Os", ""),
+            value.get("Architecture", ""),
+        )
+        if record_platform != config["platform"]:
+            raise PackageError(
+                "image platform mismatch for %s: expected %s, got %s"
+                % (reference, config["platform"], record_platform)
+            )
+        records.append({
+            "role": roles[reference],
+            "reference": reference,
+            "digest": image_digest(reference, value),
+            "image_id": value.get("Id"),
+        })
+    return records
+
+
+def image_contract_paths(archive):
+    archive = Path(archive)
+    return (
+        Path(str(archive) + ".manifest.json"),
+        Path(str(archive) + ".restore-containerd.sh"),
+    )
+
+
+def name_oci_archive(archive, records):
+    archive = Path(archive)
+    temporary = archive.with_name(archive.name + ".named")
+    references = {record["digest"]: record["reference"] for record in records}
+    try:
+        with tarfile.open(str(archive), "r") as source:
+            try:
+                index = json.load(source.extractfile("index.json"))
+            except KeyError:
+                raise PackageError("offline export requires Docker OCI archive support (tested Docker 29)")
+            for descriptor in index["manifests"]:
+                annotations = descriptor.setdefault("annotations", {})
+                if "io.containerd.image.name" not in annotations:
+                    reference = references[descriptor["digest"]]
+                    if "/" not in reference:
+                        reference = "docker.io/library/" + reference
+                    elif not any(mark in reference.split("/", 1)[0] for mark in (".", ":")):
+                        reference = "docker.io/" + reference
+                    annotations["io.containerd.image.name"] = reference
+            body = json.dumps(index, separators=(",", ":")).encode("utf-8")
+            with tarfile.open(str(temporary), "w") as target:
+                for member in source:
+                    if member.name == "index.json":
+                        member.size = len(body)
+                        target.addfile(member, io.BytesIO(body))
+                    else:
+                        target.addfile(member, source.extractfile(member) if member.isfile() else None)
+        os.replace(str(temporary), str(archive))
+        os.chmod(str(archive), 0o600)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def write_image_contract(config, archive, records):
+    manifest_path, restore_path = image_contract_paths(archive)
+    value = {
+        "api_version": "mcp-gateway/images/v1",
+        "archive": Path(archive).name,
+        "archive_sha256": file_sha256(archive),
+        "platform": config["platform"],
+        "images": records,
+        "containerd": {
+            "namespace": "k8s.io",
+            "platform": config["platform"],
+            "import_command": (
+                "ctr -n k8s.io images import --platform %s --digests <ARCHIVE>"
+                % config["platform"]
+            ),
+            "restore_script": restore_path.name,
+            "verify": "inspect every listed reference after import and tag recovery",
+        },
+    }
+    write_json(manifest_path, value, 0o600)
+    lines = [
+        "#!/bin/sh",
+        "set -eu",
+        'CTR="${CTR:-ctr}"',
+        'NS="${CTR_NAMESPACE:-k8s.io}"',
+        'archive="${1:?usage: restore-containerd.sh IMAGE_ARCHIVE}"',
+        'actual_sha=$(sha256sum "$archive")',
+        'actual_sha="${actual_sha%% *}"',
+        'test "$actual_sha" = %s || { echo "IMAGE ARCHIVE CHECKSUM MISMATCH" >&2; exit 1; }'
+        % shlex.quote(value["archive_sha256"]),
+        'restore_ref() {',
+        '  expected="$1"',
+        '  digest="$2"',
+        '  for ref in $("$CTR" -n "$NS" images list | awk -v d="$digest" \'$3==d {print $1}\'); do',
+        '    case "$ref" in import-*@sha256:*)',
+        '      alias="docker.io/library/$ref"',
+        '      if ! "$CTR" -n "$NS" images list -q | grep -Fxq "$alias"; then',
+        '        "$CTR" -n "$NS" images tag "$ref" "$alias"',
+        '      fi ;;',
+        '    esac',
+        '  done',
+        '  actual=$("$CTR" -n "$NS" images list | awk -v r="$expected" \'$1==r {print $3; exit}\')',
+        '  if [ "$actual" = "$digest" ]; then',
+        '    echo "IMAGE PRESENT $expected"',
+        "    return",
+        "  fi",
+        '  if [ -n "$actual" ]; then echo "IMAGE DIGEST MISMATCH $expected" >&2; exit 1; fi',
+        '  source=$("$CTR" -n "$NS" images list | awk -v d="$digest" \'$3==d {print $1; exit}\')',
+        '  if [ -z "$source" ]; then',
+        '    echo "MISSING DIGEST $digest for $expected" >&2',
+        "    exit 1",
+        "  fi",
+        '  "$CTR" -n "$NS" images tag "$source" "$expected"',
+        '  actual=$("$CTR" -n "$NS" images list | awk -v r="$expected" \'$1==r {print $3; exit}\')',
+        '  test "$actual" = "$digest"',
+        '  echo "IMAGE RESTORED $expected"',
+        "}",
+        '"$CTR" -n "$NS" images import --platform %s --digests "$archive"'
+        % shlex.quote(config["platform"]),
+    ]
+    for record in records:
+        lines.append(
+            "restore_ref %s %s"
+            % (shlex.quote(record["reference"]), shlex.quote(record["digest"]))
+        )
+    lines.append('echo "CONTAINERD_IMAGE_CONTRACT_PASS"')
+    atomic_write(restore_path, "\n".join(lines) + "\n", 0o700)
+    return manifest_path, restore_path
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        while True:
+            chunk = stream.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_image_contract(archive):
+    manifest_path, _restore_path = image_contract_paths(archive)
+    if not manifest_path.is_file():
+        raise PackageError("image contract manifest is missing: %s" % manifest_path.name)
+    value = load_json(manifest_path)
+    if value.get("api_version") != "mcp-gateway/images/v1":
+        raise PackageError("image contract manifest api_version is invalid")
+    if value.get("archive_sha256") != file_sha256(archive):
+        raise PackageError("image archive checksum does not match its manifest")
+    return value
+
+
+def inspect_docker_contract(config, images, context):
+    references = image_refs(config, images)
+    inspected = inspect_docker_images(context, references)
+    return image_contract_records(config, images, inspected)
+
+
+def import_containerd_images(config, args, source, images):
+    contract = load_image_contract(source)
+    if contract.get("platform") != config["platform"]:
+        raise PackageError("image contract platform does not match config")
+    expected = {
+        record["reference"]: record["digest"]
+        for record in contract.get("images", [])
+        if isinstance(record, dict)
+        and isinstance(record.get("reference"), str)
+        and isinstance(record.get("digest"), str)
+    }
+    if set(expected) != set(image_refs(config, images)):
+        raise PackageError("image contract references do not match config")
+    ctr = [args.ctr, "-n", args.namespace]
+    run(
+        ctr
+        + [
+            "images",
+            "import",
+            "--platform",
+            config["platform"],
+            "--digests",
+            str(source),
+        ]
+    )
+    def inventory():
+        output = subprocess.check_output(ctr + ["images", "list"], universal_newlines=True)
+        result = {}
+        for line in output.splitlines():
+            fields = line.split()
+            if len(fields) >= 3 and fields[2].startswith("sha256:"):
+                result[fields[0]] = fields[2]
+        return result
+
+    listed = inventory()
+    # OCI digest exports can create unqualified import names that CRI normalizes.
+    for name, digest in list(listed.items()):
+        if name.startswith("import-") and digest in expected.values():
+            alias = "docker.io/library/" + name
+            if alias not in listed:
+                run(ctr + ["images", "tag", name, alias])
+    listed = inventory()
+    for reference, digest in expected.items():
+        actual = listed.get(reference)
+        if actual is not None and actual != digest:
+            raise PackageError("containerd image digest mismatch: %s" % reference)
+        if actual is None:
+            source_ref = next((name for name, value in listed.items() if value == digest), None)
+            if source_ref is None:
+                raise PackageError("containerd image content is missing: %s" % reference)
+            run(ctr + ["images", "tag", source_ref, reference])
+            listed = inventory()
+        if listed.get(reference) != digest:
+            raise PackageError("containerd image verification failed: %s" % reference)
+
+
+def kubernetes_owned_namespaces(config):
+    namespaces = []
+    for namespace in (config["namespace"], config["gateway_namespace"]):
+        if namespace not in namespaces:
+            namespaces.append(namespace)
+    return namespaces
+
+
+def kubernetes_rollout_restart_commands(config, kube_context):
+    selector = "app.kubernetes.io/instance=" + config["project"]
+    return [
+        [
+            "kubectl",
+            "--context",
+            kube_context,
+            "-n",
+            namespace,
+            "rollout",
+            "restart",
+            "deployment",
+            "-l",
+            selector,
+        ]
+        for namespace in kubernetes_owned_namespaces(config)
+    ]
+
+
+def kubernetes_rollout_status_commands(config, kube_context, names_by_namespace):
+    commands = []
+    for namespace in kubernetes_owned_namespaces(config):
+        for name in names_by_namespace.get(namespace, []):
+            commands.append([
+                "kubectl",
+                "--context",
+                kube_context,
+                "-n",
+                namespace,
+                "rollout",
+                "status",
+                "deployment/" + name,
+                "--timeout=180s",
+            ])
+    return commands
+
+
+def kubernetes_owned_deployments(config, kube_context):
+    selector = "app.kubernetes.io/instance=" + config["project"]
+    names_by_namespace = {}
+    for namespace in kubernetes_owned_namespaces(config):
+        command = [
+            "kubectl",
+            "--context",
+            kube_context,
+            "-n",
+            namespace,
+            "get",
+            "deployment",
+            "-l",
+            selector,
+            "-o",
+            "jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}",
+        ]
+        try:
+            output = subprocess.check_output(
+                command,
+                stderr=subprocess.STDOUT,
+                universal_newlines=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise PackageError("cannot list owned deployments: %s" % error)
+        names = [line.strip() for line in output.splitlines() if line.strip()]
+        if not names:
+            raise PackageError(
+                "no project deployments found in namespace %s" % namespace
+            )
+        names_by_namespace[namespace] = names
+    return names_by_namespace
+
+
+def restart_kubernetes_deployments(config, kube_context):
+    for command in kubernetes_rollout_restart_commands(config, kube_context):
+        run(command)
+    names = kubernetes_owned_deployments(config, kube_context)
+    for command in kubernetes_rollout_status_commands(
+        config,
+        kube_context,
+        names,
+    ):
+        run(command)
+
+
+def kubernetes_documents(config, state, images, versions):
+    project = config["project"]
+    namespace = config["namespace"]
+    gateway_namespace = config["gateway_namespace"]
+    labels = {
+        "app.kubernetes.io/name": "mcp-gateway",
+        "app.kubernetes.io/instance": project,
+        "app.kubernetes.io/part-of": "mcp-gateway",
+    }
+    documents = []
+
+    def add_namespace(name):
+        documents.append({
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {"name": name, "labels": labels},
+        })
+
+    add_namespace(namespace)
+    if gateway_namespace != namespace:
+        add_namespace(gateway_namespace)
+
+    secrets = state / "secrets"
+    string_data = {}
+    for name in SECRET_FILES:
+        path = secrets / name
+        if path.is_file():
+            string_data[name] = path.read_text(encoding="utf-8")
+    documents.append({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": project + "-secrets", "namespace": namespace, "labels": labels},
+        "type": "Opaque",
+        "stringData": string_data,
+    })
+    gateway_secret_name = project + "-secrets"
+    if gateway_namespace != namespace:
+        gateway_secret_name = project + "-gateway-secrets"
+        documents.append({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {
+                "name": gateway_secret_name,
+                "namespace": gateway_namespace,
+                "labels": labels,
+            },
+            "type": "Opaque",
+            "stringData": {
+                "backend-credential": string_data["backend-credential"],
+            },
+        })
+
+    def service(name, port, target_port, target_namespace, selector, extra=None):
+        value = {
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": {
+                "name": name,
+                "namespace": target_namespace,
+                "labels": labels,
+            },
+            "spec": {
+                "selector": selector,
+                "ports": [{"name": "http", "port": port, "targetPort": target_port}],
+            },
+        }
+        if extra:
+            value["spec"].update(extra)
+        documents.append(value)
+
+    for name, port in (
+        ("fixtures", 8080),
+        ("auth", 8080),
+        ("alpha", 8000),
+        ("beta", 8000),
+        ("aggregate", 8000),
+        ("keycloak", 8080),
+    ):
+        service(
+            name,
+            port,
+            port,
+            namespace,
+            {"app.kubernetes.io/instance": project, "app": name},
+        )
+    gateway_service_labels = {
+        "app.kubernetes.io/instance": project,
+        "app.kubernetes.io/component": "higress-gateway",
+    }
+    for name, port in (
+        ("gateway", 8080),
+        ("gateway-console", 8001),
+    ):
+        service(
+            name,
+            port,
+            port,
+            gateway_namespace,
+            gateway_service_labels,
+            {"type": config["kubernetes"]["gateway_service_type"]}
+            if name == "gateway"
+            else None,
+        )
+
+    def secret_volume(*keys):
+        return {
+            "name": "secrets",
+            "secret": {
+                "secretName": project + "-secrets", "defaultMode": 0o400,
+                "items": [{"key": key, "path": key} for key in keys],
+            },
+        }
+
+    def deployment(name, image, command, port, volumes, mounts, env=None):
+        pod_labels = dict(labels)
+        pod_labels["app"] = name
+        documents.append({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": project + "-" + name, "namespace": namespace, "labels": labels},
+            "spec": {
+                "replicas": 1,
+                "selector": {"matchLabels": pod_labels},
+                "template": {
+                    "metadata": {"labels": pod_labels},
+                    "spec": {
+                        "automountServiceAccountToken": False,
+                        "containers": [{
+                            "name": name,
+                            "image": image,
+                            "imagePullPolicy": "IfNotPresent",
+                            "command": command,
+                            "ports": [{"containerPort": port}],
+                            "readinessProbe": {"tcpSocket": {"port": port}, "periodSeconds": 2},
+                            "env": env or [],
+                            "volumeMounts": mounts,
+                        }],
+                        "volumes": volumes,
+                    },
+                },
+            },
+        })
+
+    deployment(
+        "fixtures",
+        images["runtime"],
+        [
+            "python",
+            "/app/fixtures/server.py",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8080",
+            "--object-acl",
+            "/run/secrets/object-acl.json",
+        ],
+        8080,
+        [secret_volume("backend-credential", "object-acl.json")],
+        [{"name": "secrets", "mountPath": "/run/secrets", "readOnly": True}],
+        [{"name": "SYSTEM_CREDENTIAL_FILE", "value": "/run/secrets/backend-credential"}],
+    )
+    deployment(
+        "auth",
+        images["runtime"],
+        auth_command(config),
+        8080,
+        [secret_volume("policy.json", "oidc-client-secret")
+         if config["auth"]["mode"] == "oidc-introspection"
+         else secret_volume("policy.json")],
+        [{"name": "secrets", "mountPath": "/run/secrets", "readOnly": True}],
+        [{"name": "OIDC_CLIENT_SECRET_FILE", "value": "/run/secrets/oidc-client-secret"}]
+        if config["auth"]["mode"] == "oidc-introspection"
+        else [],
+    )
+    for source in ("alpha", "beta"):
+        deployment(
+            source,
+            images["dynamic"],
+            ["python", "/app/source/mock_upstream.py"],
+            8000,
+            [secret_volume(source + "-source-token", "forged-marker")],
+            [{"name": "secrets", "mountPath": "/run/secrets", "readOnly": True}],
+            [
+                {"name": "SOURCE_NAME", "value": source},
+                {"name": "SOURCE_TOKEN_FILE", "value": "/run/secrets/%s-source-token" % source},
+                {"name": "FORGED_MARKER_FILE", "value": "/run/secrets/forged-marker"},
+            ],
+        )
+    deployment(
+        "aggregate",
+        images["dynamic"],
+        ["python", "/app/source/aggregator.py"],
+        8000,
+        [secret_volume("alpha-source-token", "beta-source-token")],
+        [{"name": "secrets", "mountPath": "/run/secrets", "readOnly": True}],
+        [
+            {"name": "ALPHA_MCP_URL", "value": "http://alpha:8000/mcp"},
+            {"name": "BETA_MCP_URL", "value": "http://beta:8000/mcp"},
+            {"name": "ALPHA_SOURCE_TOKEN_FILE", "value": "/run/secrets/alpha-source-token"},
+            {"name": "BETA_SOURCE_TOKEN_FILE", "value": "/run/secrets/beta-source-token"},
+        ],
+    )
+    if config["keycloak"]["enabled"]:
+        pod_labels = dict(labels)
+        pod_labels["app"] = "keycloak"
+        documents.append({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {
+                "name": project + "-keycloak",
+                "namespace": namespace,
+                "labels": labels,
+            },
+            "spec": {
+                "replicas": 1,
+                "selector": {"matchLabels": pod_labels},
+                "template": {
+                    "metadata": {"labels": pod_labels},
+                    "spec": {
+                        "containers": [{
+                            "name": "keycloak",
+                            "image": images["keycloak"],
+                            "imagePullPolicy": "IfNotPresent",
+                            "args": keycloak_command(config),
+                            "ports": [{"containerPort": 8080}],
+                            "readinessProbe": {"tcpSocket": {"port": 8080}, "periodSeconds": 2},
+                            "volumeMounts": [{
+                                "name": "realm",
+                                "mountPath": "/opt/keycloak/data/import",
+                                "readOnly": True,
+                            }],
+                        }],
+                        "volumes": [{
+                            "name": "realm",
+                            "secret": {
+                                "secretName": project + "-secrets",
+                                "items": [{"key": "realm.json", "path": "realm.json"}],
+                            },
+                        }],
+                    },
+                },
+            },
+        })
+
+    pvc = {
+        "apiVersion": "v1",
+        "kind": "PersistentVolumeClaim",
+        "metadata": {"name": project + "-gateway-data", "namespace": gateway_namespace, "labels": labels},
+        "spec": {
+            "accessModes": ["ReadWriteOnce"],
+            "resources": {"requests": {"storage": config["kubernetes"]["storage_size"]}},
+        },
+    }
+    if config["kubernetes"]["storage_class"]:
+        pvc["spec"]["storageClassName"] = config["kubernetes"]["storage_class"]
+    documents.append(pvc)
+    gateway_documents = render_gateway(config, "kubernetes")
+    gateway_files = gateway_file_map(gateway_documents)
+    config_keys = {}
+    items = []
+    for index, (relative, text) in enumerate(sorted(gateway_files.items())):
+        key = "file-%02d" % index
+        config_keys[key] = text
+        items.append({"key": key, "path": relative})
+    documents.append({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": project + "-gateway-config",
+            "namespace": gateway_namespace,
+            "labels": labels,
+        },
+        "data": config_keys,
+    })
+    pod_labels = dict(labels)
+    pod_labels["app.kubernetes.io/component"] = "higress-gateway"
+    pod_labels["mcp-gateway.io/instance"] = project
+    documents.append({
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+            "name": project + "-higress-gateway",
+            "namespace": gateway_namespace,
+            "labels": labels,
+        },
+        "spec": {
+            "replicas": 1,
+            "strategy": {"type": "Recreate"},
+            "selector": {"matchLabels": pod_labels},
+            "template": {
+                "metadata": {"labels": pod_labels},
+                "spec": {
+                    "initContainers": [{
+                        "name": "gateway-bootstrap",
+                        "image": images["gateway"],
+                        "imagePullPolicy": "IfNotPresent",
+                        "command": ["sh", "-c"],
+                        "args": [
+                            "set -eu\n"
+                            "mkdir -p /data/configmaps /data/mcpbridges /data/wasmplugins "
+                            "/data/envoyfilters /data/ingresses /etc/istio/config\n"
+                            "for dir in configmaps mcpbridges wasmplugins envoyfilters ingresses; do\n"
+                            "  cp -L /bootstrap/$dir/* /data/$dir/\n"
+                            "done\n"
+                            "cp /bootstrap/mesh /etc/istio/config/mesh\n"
+                        ],
+                        "volumeMounts": [
+                            {"name": "data", "mountPath": "/data"},
+                            {
+                                "name": "gateway-config",
+                                "mountPath": "/bootstrap",
+                                "readOnly": True,
+                            },
+                            {"name": "mesh-config", "mountPath": "/etc/istio/config"},
+                        ],
+                    }],
+                    "containers": [{
+                        "name": "gateway",
+                        "image": images["gateway"],
+                        "env": [{"name": "GATEWAY_CONCURRENCY", "value": "2"}],
+                        "imagePullPolicy": "IfNotPresent",
+                        "readinessProbe": {"tcpSocket": {"port": 8080}, "periodSeconds": 2},
+                        "ports": [
+                            {"name": "http", "containerPort": 8080},
+                            {"name": "console", "containerPort": 8001},
+                        ],
+                        "volumeMounts": [
+                            {"name": "data", "mountPath": "/data"},
+                            {
+                                "name": "backend-credential",
+                                "mountPath": "/data/mcp-secrets/backend.value",
+                                "subPath": "backend-credential",
+                                "readOnly": True,
+                            },
+                            {
+                                "name": "gateway-config",
+                                "mountPath": "/data/gateway",
+                                "readOnly": True,
+                            },
+                            {
+                                "name": "mesh-config",
+                                "mountPath": "/etc/istio/config",
+                            },
+                        ],
+                    }],
+                    "volumes": [
+                        {"name": "data", "persistentVolumeClaim": {"claimName": project + "-gateway-data"}},
+                        {
+                            "name": "backend-credential",
+                            "secret": {"secretName": gateway_secret_name},
+                        },
+                        {
+                            "name": "gateway-config",
+                            "configMap": {
+                                "name": project + "-gateway-config",
+                                "items": items,
+                            },
+                        },
+                        {"name": "mesh-config", "emptyDir": {}},
+                    ],
+                },
+            },
+        },
+    })
+    return documents
+
+
+def check_package(config, state, context=None):
+    versions = load_json(VERSIONS_FILE)
+    expected = "sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0"
+    if versions["keycloak"]["image"].rsplit("@", 1)[-1] != expected:
+        raise PackageError("Keycloak ARM64 pin drifted from the approved digest")
+    for path in sorted((ASSETS_DIR / "gateway").glob("*.json")):
+        load_json(path)
+    for path in (
+        PACKAGE_DIR / "sources" / "fixtures" / "openapi.json",
+        PACKAGE_DIR / "sources" / "fixtures" / "object-acl.example.json",
+    ):
+        load_json(path)
+    if state.is_dir():
+        assert_secret_state(config, state)
+        if (state / "config.json").is_file():
+            stored = load_json(state / "config.json")
+            if stored.get("project") != config["project"]:
+                raise PackageError("state belongs to a different project")
+        if (state / "compose.yaml").is_file():
+            compose = load_json(state / "compose.yaml")
+            if compose.get("name") != config["project"]:
+                raise PackageError("Compose project name does not match config")
+        if context:
+            run(compose_base(config, state, context) + ["config", "--quiet"])
+    return "CHECK PASS"
+
+
+def http_exchange(url, body=None, headers=None, timeout=5):
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers=headers or {},
+        method="POST" if body is not None else "GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            content = response.read(1024 * 1024 + 1)
+            if len(content) > 1024 * 1024:
+                raise PackageError("verification response exceeds 1 MiB")
+            return response.status, response.headers.get("Content-Type", ""), content
+    except urllib.error.HTTPError as error:
+        content = error.read(1024 * 1024 + 1)
+        return error.code, error.headers.get("Content-Type", ""), content
+    except (OSError, urllib.error.URLError) as error:
+        raise PackageError("verification request failed: %s" % error)
+
+
+def gateway_endpoint(config, path):
+    host = config["bind_address"]
+    if host in ("0.0.0.0", "::"):
+        host = "127.0.0.1"
+    return "http://%s:%d%s" % (host, config["gateway"]["port"], path)
+
+
+def gateway_url(config):
+    return gateway_endpoint(config, "/mcp")
+
+
+def wait_gateway_route(config):
+    url = gateway_url(config)
+    deadline = time.time() + 120
+    last_status = None
+    while time.time() < deadline:
+        try:
+            status, _content_type, _body = http_exchange(
+                url,
+                b'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}',
+                {
+                    "Content-Type": "application/json",
+                    "MCP-Protocol-Version": "2024-11-05",
+                    "Mcp-Method": "tools/list",
+                },
+            )
+            last_status = status
+            if status == 401:
+                return
+        except PackageError:
+            pass
+        time.sleep(2)
+    raise PackageError(
+        "gateway route did not apply; last HTTP status was %s" % last_status
+    )
+
+
+def wait_demo_identity(config):
+    if not config["keycloak"]["enabled"]:
+        return
+    issuer = config["auth"]["issuer"].rstrip("/")
+    url = issuer + "/.well-known/openid-configuration"
+    deadline = time.time() + 120
+    last_status = None
+    while time.time() < deadline:
+        try:
+            status, _content_type, body = http_exchange(url)
+        except PackageError:
+            status = None
+        else:
+            if status == 200:
+                try:
+                    metadata = json.loads(body)
+                except (ValueError, UnicodeDecodeError):
+                    raise PackageError("demo identity discovery is invalid JSON")
+                if not isinstance(metadata, dict) or metadata.get("issuer") != issuer:
+                    raise PackageError("demo identity discovery issuer does not match config")
+                return
+        last_status = status
+        time.sleep(1)
+    raise PackageError("demo identity did not become ready; last status %s" % last_status)
+
+
+def demo_token(config, state, role="reviewer"):
+    users = load_json(state / "secrets" / "demo-users.json")
+    oidc_secret = secret_text(state / "secrets" / "oidc-client-secret")
+    payload = urllib.parse.urlencode({
+        "grant_type": "password",
+        "client_id": config["auth"]["client_id"],
+        "client_secret": oidc_secret,
+        "username": users[role]["username"],
+        "password": users[role]["password"],
+        "scope": "openid",
+    }).encode("ascii")
+    url = keycloak_token_url(config)
+    request = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            value = json.loads(response.read())
+    except (OSError, urllib.error.URLError, ValueError) as error:
+        raise PackageError("demo Keycloak token request failed: %s" % error)
+    token = value.get("access_token") if isinstance(value, dict) else None
+    if not isinstance(token, str) or not token:
+        raise PackageError("demo Keycloak token response is invalid")
+    return token
+
+
+def decode_rpc_response(status, content_type, body):
+    if status != 200:
+        return None
+    candidates = [body]
+    if "text/event-stream" in content_type.lower():
+        candidates = []
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            raise PackageError("MCP SSE response is not UTF-8")
+        for line in text.splitlines():
+            if line.startswith("data:"):
+                candidates.append(line[5:].strip().encode("utf-8"))
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if isinstance(value, dict) and value.get("id") == 1 and "result" in value:
+            return value["result"]
+    raise PackageError("MCP response did not contain the expected JSON/SSE RPC result")
+
+
+def mcp_request(url, token, method, params, session=None, notification=False):
+    message = {"jsonrpc": "2.0", "method": method, "params": params}
+    if not notification:
+        message["id"] = 1
+    headers = {
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2024-11-05",
+        "Mcp-Method": method,
+    }
+    if session and session.get("id"):
+        headers["Mcp-Session-Id"] = session["id"]
+    request = urllib.request.Request(
+        url, data=json.dumps(message, separators=(",", ":")).encode("utf-8"),
+        headers=headers, method="POST",
+    )
+    try:
+        response = urllib.request.urlopen(request, timeout=35)
+    except urllib.error.HTTPError as error:
+        response = error
+    except (OSError, urllib.error.URLError) as error:
+        raise PackageError("MCP transport failed: %s" % error)
+    with response:
+        status = response.status
+        content_type = response.headers.get("Content-Type", "")
+        if session is not None and response.headers.get("Mcp-Session-Id"):
+            session["id"] = response.headers["Mcp-Session-Id"]
+        if notification:
+            return status, None
+        if "text/event-stream" in content_type.lower():
+            lines = []
+            size = 0
+            for _ in range(100):
+                line = response.readline(1024 * 1024 + 1)
+                if not line:
+                    break
+                size += len(line)
+                if size > 1024 * 1024:
+                    raise PackageError("MCP response exceeds 1 MiB")
+                lines.append(line)
+                if line.startswith(b"data:"):
+                    event = json.loads(line[5:])
+                    if event.get("id") == 1:
+                        break
+            body = b"".join(lines)
+        else:
+            body = response.read(1024 * 1024 + 1)
+            if len(body) > 1024 * 1024:
+                raise PackageError("MCP response exceeds 1 MiB")
+    return status, decode_rpc_response(status, content_type, body)
+
+
+def initialize_mcp_session(url, token):
+    session = {}
+    status, result = mcp_request(url, token, "initialize", {
+        "protocolVersion": "2024-11-05", "capabilities": {},
+        "clientInfo": {"name": "mcp-deployment-check", "version": "1"},
+    }, session)
+    if status != 200 or not isinstance(result, dict) or result.get("protocolVersion") != "2024-11-05":
+        raise PackageError("MCP initialize did not negotiate the supported protocol")
+    status, _result = mcp_request(url, token, "notifications/initialized", {}, session, True)
+    if status not in (200, 202, 204):
+        raise PackageError("MCP initialized notification was rejected")
+    return session
+
+
+def validate_catalog(result, expected):
+    if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+        raise PackageError("platform discovery did not return a full tool catalog")
+    names = {tool.get("name") for tool in result["tools"] if isinstance(tool, dict)}
+    if names != set(expected):
+        raise PackageError("platform discovery returned an unexpected tool catalog")
+
+
+def validate_tool_result(result, expected_fragments):
+    if not isinstance(result, dict):
+        raise PackageError("tool call did not return a full RPC result")
+    if result.get("isError") is not False:
+        raise PackageError("tool call returned an MCP business error")
+    result_text = json.dumps(result, ensure_ascii=False)
+    for fragment in expected_fragments:
+        if fragment not in result_text:
+            raise PackageError("tool call returned an unexpected synthetic result")
+
+
+def fixture_count_code():
+    return (
+        "import json,urllib.request; "
+        "print(json.load(urllib.request.urlopen("
+        "'http://127.0.0.1:8080/__test__/stats', timeout=5))['business_requests'])"
+    )
+
+
+def fixture_count_command(config, state, context=None, kube_context=None):
+    if context:
+        return compose_base(config, state, context) + [
+            "exec",
+            "-T",
+            "fixtures",
+            "python",
+            "-c",
+            fixture_count_code(),
+        ]
+    if kube_context:
+        return [
+            "kubectl",
+            "--context",
+            kube_context,
+            "-n",
+            config["namespace"],
+            "exec",
+            "deployment/" + config["project"] + "-fixtures",
+            "--",
+            "python",
+            "-c",
+            fixture_count_code(),
+        ]
+    raise PackageError("fixture verification requires --context or --kube-context")
+
+
+def fixture_business_count(config, state, context=None, kube_context=None):
+    command = fixture_count_command(config, state, context, kube_context)
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+        )
+    except OSError as error:
+        raise PackageError("cannot read fixture control state: %s" % error)
+    if result.returncode != 0:
+        raise PackageError("fixture control state is unavailable")
+    try:
+        return int(result.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        raise PackageError("fixture control state is invalid")
+
+
+def verify_runtime(config, state, context=None, kube_context=None, functional=False):
+    if context and kube_context:
+        raise PackageError("--context and --kube-context are mutually exclusive")
+    wait_gateway_route(config)
+    plugin_result = "plugins NOT_RUN (no runtime context)"
+    if context or kube_context:
+        verify_gateway_plugins(config, state, context, kube_context)
+        plugin_result = "plugins PASS"
+    url = gateway_url(config)
+    status, _content_type, _body = http_exchange(
+        url,
+        b'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}',
+        {
+            "Content-Type": "application/json",
+            "MCP-Protocol-Version": "2024-11-05",
+            "Mcp-Method": "tools/list",
+        },
+    )
+    if status != 401:
+        raise PackageError("unauthenticated gateway check expected HTTP 401, got %d" % status)
+    if not functional:
+        return "VERIFY PASS: gateway rejects missing identity; " + plugin_result
+    if not config["keycloak"]["enabled"]:
+        raise PackageError("functional verification requires the demo Keycloak")
+    if not context and not kube_context:
+        raise PackageError("functional verification requires --context or --kube-context")
+    wait_demo_identity(config)
+    token = demo_token(config, state)
+    if mcp_request(url, token, "tools/list", {})[0] != 403:
+        raise PackageError("employee tools/list did not return HTTP 403")
+    before_denial = fixture_business_count(config, state, context, kube_context)
+    status, _result = mcp_request(
+        url,
+        token,
+        "tools/call",
+        {
+            "name": "register_supplement",
+            "arguments": {
+                "case_id": "demo-001",
+                "items": ["mat-002"],
+                "operation_id": "verify-denied-write",
+            },
+        },
+    )
+    after_denial = fixture_business_count(config, state, context, kube_context)
+    if status != 403:
+        raise PackageError("reviewer write denial did not return HTTP 403")
+    if before_denial != after_denial:
+        raise PackageError("denied tool call reached the fixture backend")
+
+    platform_token = secret_text(state / "secrets" / "platform-token")
+    status, discovery = mcp_request(url, platform_token, "tools/list", {})
+    if status != 200:
+        raise PackageError("platform discovery did not return a full RPC result")
+    expected = {
+        "get_materials",
+        "get_supplement_status",
+        "register_supplement",
+        "get_operation",
+    }
+    validate_catalog(discovery, expected)
+
+    before_read = fixture_business_count(config, state, context, kube_context)
+    status, result = mcp_request(
+        url,
+        token,
+        "tools/call",
+        {"name": "get_materials", "arguments": {"case_id": "demo-001"}},
+    )
+    after_read = fixture_business_count(config, state, context, kube_context)
+    if status != 200:
+        raise PackageError("authorized get_materials did not return a full RPC result")
+    validate_tool_result(result, ("mat-001", "mat-002"))
+    if after_read != before_read + 1:
+        raise PackageError("authorized read did not produce exactly one fixture request")
+
+    aggregate_url = gateway_endpoint(
+        config,
+        "/" + config["project"] + "/aggregate/mcp",
+    )
+    platform_session = initialize_mcp_session(aggregate_url, platform_token)
+    status, aggregate_catalog = mcp_request(
+        aggregate_url,
+        platform_token,
+        "tools/list",
+        {},
+        platform_session,
+    )
+    if status != 200:
+        raise PackageError("aggregate discovery did not return a full RPC result")
+    validate_catalog(aggregate_catalog, {"alpha_lookup", "beta_lookup"})
+    employee_session = initialize_mcp_session(aggregate_url, token)
+    for source in ("alpha", "beta"):
+        status, aggregate_result = mcp_request(
+            aggregate_url,
+            token,
+            "tools/call",
+            {"name": source + "_lookup", "arguments": {}},
+            employee_session,
+        )
+        if status != 200:
+            raise PackageError("aggregate %s lookup did not return RPC success" % source)
+        validate_tool_result(aggregate_result, (source + ":lookup",))
+    return (
+        "VERIFY PASS: OIDC, REST catalog, deny isolation, REST read, "
+        "two dynamic sources; " + plugin_result
+    )
+
+
+def gateway_plugin_script(config):
+    _images, versions = resolved_images(config)
+    checks = []
+    for plugin in versions["plugins"]:
+        name = plugin["name"]
+        version = plugin["version"]
+        digest = plugin["wasm_sha256"]
+        checks.append(
+            "test \"$(fetch '%s://localhost:8002/plugins/%s/%s/plugin.wasm')\" = '%s'"
+            % ("http", name, version, digest)
+        )
+    return (
+        "set -eu\n"
+        "fetch() {\n"
+        "  if command -v curl >/dev/null 2>&1; then curl -fsSL \"$1\" | sha256sum | awk '{print $1}'; "
+        "elif command -v wget >/dev/null 2>&1; then wget -qO- \"$1\" | sha256sum | awk '{print $1}'; "
+        "elif command -v python3 >/dev/null 2>&1; then python3 -c 'import hashlib,sys,urllib.request; "
+        "print(hashlib.sha256(urllib.request.urlopen(sys.argv[1], timeout=10).read()).hexdigest())' \"$1\"; "
+        "else echo plugin-fetch-tool-missing >&2; exit 3; fi\n"
+        "}\n"
+        + "\n".join(checks)
+        + "\necho PLUGIN_VERIFY_PASS\n"
+    )
+
+
+def gateway_plugin_command(config, state, context=None, kube_context=None):
+    script = gateway_plugin_script(config)
+    if context:
+        return compose_base(config, state, context) + [
+            "exec",
+            "-T",
+            "gateway",
+            "sh",
+            "-c",
+            script,
+        ]
+    if kube_context:
+        return [
+            "kubectl",
+            "--context",
+            kube_context,
+            "-n",
+            config["gateway_namespace"],
+            "exec",
+            "deployment/" + config["project"] + "-higress-gateway",
+            "--",
+            "sh",
+            "-c",
+            script,
+        ]
+    raise PackageError("gateway plugin verification requires --context or --kube-context")
+
+
+def verify_gateway_plugins(config, state, context=None, kube_context=None):
+    run(gateway_plugin_command(config, state, context, kube_context))
+
+
+def backup_state(state, expected_project=None):
+    stored_config = state / "config.json"
+    if not stored_config.is_file():
+        raise PackageError("state is not initialized; there is no prior configuration to back up")
+    stored = load_json(stored_config)
+    if expected_project and stored.get("project") != expected_project:
+        raise PackageError("state belongs to a different project")
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    ensure_dir(state / "backups")
+    destination = state / "backups" / stamp
+    suffix = 1
+    while destination.exists():
+        destination = state / "backups" / (stamp + "-" + str(suffix))
+        suffix += 1
+    destination.mkdir(parents=True, mode=0o700)
+    shutil.copyfile(str(stored_config), str(destination / "config.json"))
+    os.chmod(str(destination / "config.json"), 0o600)
+    for name in ("compose.yaml", "k8s.yaml", "manifest.json"):
+        source = state / name
+        if source.is_file():
+            shutil.copyfile(str(source), str(destination / name))
+            os.chmod(str(destination / name), 0o600)
+    shutil.copytree(str(state / "gateway"), str(destination / "gateway"))
+    os.chmod(str(destination), 0o700)
+    for root, directories, files in os.walk(str(destination)):
+        os.chmod(root, 0o700)
+        for name in files:
+            os.chmod(os.path.join(root, name), 0o600)
+    return destination
+
+
+def backup_before_mutation(config, state):
+    if (state / "config.json").is_file():
+        stored = load_json(state / "config.json")
+        if stored.get("project") != config["project"]:
+            raise PackageError("state belongs to a different project")
+        return backup_state(state, config["project"])
+    return None
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--state-dir")
+    subparsers = parser.add_subparsers(dest="command")
+    for name in ("init", "render", "check", "verify", "backup", "stop", "start", "up"):
+        command = subparsers.add_parser(name)
+        if name == "render":
+            command.add_argument("--target", choices=("all", "compose", "kubernetes"), default="all")
+        if name in ("check", "up", "stop", "start"):
+            command.add_argument("--context")
+        if name == "verify":
+            command.add_argument("--functional", action="store_true")
+            runtime_context = command.add_mutually_exclusive_group()
+            runtime_context.add_argument("--context")
+            runtime_context.add_argument("--kube-context")
+    apply_parser = subparsers.add_parser("apply")
+    apply_parser.add_argument("--kube-context", required=True)
+    images_parser = subparsers.add_parser("images")
+    images_sub = images_parser.add_subparsers(dest="images_command")
+    export_parser = images_sub.add_parser("export")
+    export_parser.add_argument("--context", required=True)
+    export_parser.add_argument("--output", required=True)
+    import_parser = images_sub.add_parser("import")
+    import_parser.add_argument("--context")
+    import_parser.add_argument("--input", required=True)
+    import_parser.add_argument("--runtime", choices=("docker", "containerd"), default="docker")
+    import_parser.add_argument("--ctr", default="ctr")
+    import_parser.add_argument("--namespace", default="k8s.io")
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.error("a command is required")
+
+    config = load_config(args.config)
+    state = state_dir_for(config, args.state_dir)
+    if args.command == "init":
+        backup = backup_before_mutation(config, state)
+        if backup:
+            print("PRE-MUTATION BACKUP PASS:", backup)
+        initialize_state(config, state)
+        render_state(config, state, "all")
+        print("INIT PASS:", state)
+    elif args.command == "render":
+        if not state.is_dir():
+            raise PackageError("state is not initialized; run init")
+        render_state(config, state, args.target)
+        print("RENDER PASS:", state)
+    elif args.command == "check":
+        print(check_package(config, state, args.context))
+    elif args.command == "up":
+        if not args.context:
+            raise PackageError("--context is required")
+        backup = backup_before_mutation(config, state)
+        if backup:
+            print("PRE-MUTATION BACKUP PASS:", backup)
+        initialize_state(config, state)
+        render_state(config, state, "compose")
+        images, _ = resolved_images(config)
+        ensure_custom_images(config, images, args.context)
+        run(compose_base(config, state, args.context) + ["up", "-d"])
+        run(compose_base(config, state, args.context) + [
+            "restart", "--no-deps", "auth", "fixtures", "alpha", "beta", "aggregate",
+        ])
+        sync_compose_gateway(config, state, args.context)
+        restart_compose_gateway(config, state, args.context)
+        wait_gateway_route(config)
+        wait_demo_identity(config)
+        verify_gateway_plugins(config, state, args.context)
+        print("UP PASS: Compose started")
+    elif args.command == "stop":
+        if not args.context:
+            raise PackageError("--context is required")
+        run(compose_base(config, state, args.context) + ["stop"])
+        print("STOP PASS: data preserved")
+    elif args.command == "start":
+        if not args.context:
+            raise PackageError("--context is required")
+        run(compose_base(config, state, args.context) + ["start"])
+        print("START PASS")
+    elif args.command == "verify":
+        print(
+            verify_runtime(
+                config,
+                state,
+                context=args.context,
+                kube_context=args.kube_context,
+                functional=args.functional,
+            )
+        )
+    elif args.command == "apply":
+        backup = backup_before_mutation(config, state)
+        if backup:
+            print("PRE-MUTATION BACKUP PASS:", backup)
+        render_state(config, state, "kubernetes")
+        run(["kubectl", "--context", args.kube_context, "apply", "-f", str(state / "k8s.yaml")])
+        restart_kubernetes_deployments(config, args.kube_context)
+        print("APPLY PASS: Kubernetes resources submitted")
+    elif args.command == "backup":
+        destination = backup_state(state, config["project"])
+        print("BACKUP PASS:", destination)
+    elif args.command == "images":
+        if not args.images_command:
+            parser.error("images requires export or import")
+        images, _ = resolved_images(config)
+        refs = image_refs(config, images)
+        if args.images_command == "export":
+            output = Path(args.output).expanduser().resolve()
+            output.parent.mkdir(parents=True, exist_ok=True)
+            records = inspect_docker_contract(config, images, args.context)
+            run(docker(args.context, "image", "save", "-o", str(output)) + refs)
+            name_oci_archive(output, records)
+            manifest_path, restore_path = write_image_contract(
+                config,
+                output,
+                records,
+            )
+            print("IMAGE EXPORT PASS:", output)
+            print("IMAGE CONTRACT:", manifest_path)
+            print("CONTAINERD RESTORE:", restore_path)
+        else:
+            source = Path(args.input).expanduser().resolve()
+            if not source.is_file():
+                raise PackageError("image archive does not exist")
+            contract = load_image_contract(source)
+            if args.runtime == "docker":
+                if not args.context:
+                    raise PackageError("--context is required for Docker image import")
+                run(docker(args.context, "image", "load", "--platform", config["platform"], "-i", str(source)))
+                inspected = inspect_docker_images(args.context, refs)
+                imported = image_contract_records(config, images, inspected)
+                expected_ids = {item["reference"]: item.get("image_id") for item in contract["images"]}
+                if {item["reference"]: item["image_id"] for item in imported} != expected_ids:
+                    raise PackageError("loaded image identities do not match the manifest")
+                print("IMAGE IMPORT PASS:", source)
+            else:
+                import_containerd_images(config, args, source, images)
+                print("CONTAINERD IMPORT PASS:", source)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except PackageError as error:
+        print("ERROR:", error, file=sys.stderr)
+        sys.exit(2)
