@@ -58,11 +58,11 @@
     "amd64": "NOT_RUN",
     "aliyun": "NOT_RUN",
     "customer_integration": "NOT_RUN",
-    "new_browser_acceptance": "NOT_RUN",
+    "new_browser_acceptance": "PASS_Kylin_SP1_ARM64_offline_setup_login_route_mcp_list",
     "packaged_governance": "PASS_local_compose",
     "backend_credential_rotation": "PASS_new_200_old_401_restored",
     "demo_sso_recovery": "PASS_outage_503_zero_backend_hits_recovered"
   },
-  "package_revision": "0.1.0-r2",
-  "revision_date": "2026-11-19"
+  "package_revision": "0.1.0-r3",
+  "revision_date": "2026-12-02"
 }
