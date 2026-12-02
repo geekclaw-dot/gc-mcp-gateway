@@ -1,0 +1,209 @@
+{
+  "apiVersion": "extensions.higress.io/v1alpha1",
+  "kind": "WasmPlugin",
+  "metadata": {
+    "name": "mcp-server.mvp",
+    "namespace": "higress-system",
+    "creationTimestamp": "2000-01-01T00:00:00Z",
+    "resourceVersion": "9"
+  },
+  "spec": {
+    "url": "http://localhost:8002/plugins/mcp-server/2.0.3/plugin.wasm",
+    "phase": "UNSPECIFIED_PHASE",
+    "priority": 30,
+    "defaultConfigDisable": true,
+    "matchRules": [
+      {
+        "ingress": [
+          "mcp-mvp",
+          "mcp-vitaclaw"
+        ],
+        "configDisable": false,
+        "config": {
+          "server": {
+            "name": "mvp-fixtures",
+            "securitySchemes": [
+              {
+                "id": "TrustedPrincipal",
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-Mvp-User"
+              }
+            ]
+          },
+          "tools": [
+            {
+              "name": "get_materials",
+              "description": "查询合成案例的资料清单",
+              "args": [
+                {
+                  "name": "case_id",
+                  "description": "合成案例编号：demo-001、demo-002或demo-003",
+                  "type": "string",
+                  "required": true,
+                  "enum": [
+                    "demo-001",
+                    "demo-002",
+                    "demo-003"
+                  ],
+                  "position": "query"
+                }
+              ],
+              "requestTemplate": {
+                "url": "http://fixtures.mcp.test:8080/api/materials",
+                "method": "GET",
+                "headers": [
+                  {
+                    "key": "X-System-Code",
+                    "value": "mvp-platform"
+                  }
+                ],
+                "security": {
+                  "id": "TrustedPrincipal"
+                }
+              },
+              "responseTemplate": {
+                "body": "{{.}}"
+              },
+              "security": {
+                "id": "TrustedPrincipal",
+                "passthrough": true
+              }
+            },
+            {
+              "name": "get_operation",
+              "description": "按操作号查询合成补件回执",
+              "args": [
+                {
+                  "name": "operation_id",
+                  "description": "业务操作号，与登记请求中的operation_id一致",
+                  "type": "string",
+                  "required": true,
+                  "position": "path"
+                }
+              ],
+              "requestTemplate": {
+                "url": "http://fixtures.mcp.test:8080/api/operations/{operation_id}",
+                "method": "GET",
+                "headers": [
+                  {
+                    "key": "X-System-Code",
+                    "value": "mvp-platform"
+                  }
+                ],
+                "security": {
+                  "id": "TrustedPrincipal"
+                }
+              },
+              "responseTemplate": {
+                "body": "{{.}}"
+              },
+              "security": {
+                "id": "TrustedPrincipal",
+                "passthrough": true
+              }
+            },
+            {
+              "name": "get_supplement_status",
+              "description": "查询合成案例的补件状态",
+              "args": [
+                {
+                  "name": "case_id",
+                  "description": "合成案例编号：demo-001、demo-002或demo-003",
+                  "type": "string",
+                  "required": true,
+                  "enum": [
+                    "demo-001",
+                    "demo-002",
+                    "demo-003"
+                  ],
+                  "position": "query"
+                }
+              ],
+              "requestTemplate": {
+                "url": "http://fixtures.mcp.test:8080/api/supplement-status",
+                "method": "GET",
+                "headers": [
+                  {
+                    "key": "X-System-Code",
+                    "value": "mvp-platform"
+                  }
+                ],
+                "security": {
+                  "id": "TrustedPrincipal"
+                }
+              },
+              "responseTemplate": {
+                "body": "{{.}}"
+              },
+              "security": {
+                "id": "TrustedPrincipal",
+                "passthrough": true
+              }
+            },
+            {
+              "name": "register_supplement",
+              "description": "登记合成补件请求并返回幂等回执",
+              "args": [
+                {
+                  "name": "case_id",
+                  "description": "合成案例编号：demo-001、demo-002或demo-003",
+                  "type": "string",
+                  "required": true,
+                  "enum": [
+                    "demo-001",
+                    "demo-002",
+                    "demo-003"
+                  ],
+                  "position": "body"
+                },
+                {
+                  "name": "items",
+                  "description": "待补材料编码列表，例如mat-002",
+                  "type": "array",
+                  "required": true,
+                  "items": {
+                    "description": "合成材料编码",
+                    "type": "string"
+                  },
+                  "position": "body"
+                },
+                {
+                  "name": "operation_id",
+                  "description": "同一业务操作保持相同编号",
+                  "type": "string",
+                  "required": true,
+                  "position": "body"
+                }
+              ],
+              "requestTemplate": {
+                "url": "http://fixtures.mcp.test:8080/api/supplement-requests",
+                "method": "POST",
+                "headers": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "X-System-Code",
+                    "value": "mvp-platform"
+                  }
+                ],
+                "security": {
+                  "id": "TrustedPrincipal"
+                }
+              },
+              "responseTemplate": {
+                "body": "{{.}}"
+              },
+              "security": {
+                "id": "TrustedPrincipal",
+                "passthrough": true
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

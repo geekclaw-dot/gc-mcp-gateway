@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="385" viewBox="0 0 1200 385">
+<title>图 4　从离线制品到员工首次调用</title>
+<defs>
+<marker id="req" viewBox="0 0 10 8" markerWidth="9" markerHeight="7" refX="9" refY="4" orient="auto"><path d="M0 0 L10 4 L0 8 Z" fill="#2563eb"/></marker>
+<marker id="ctl" viewBox="0 0 10 8" markerWidth="9" markerHeight="7" refX="9" refY="4" orient="auto"><path d="M0 0 L10 4 L0 8 Z" fill="#68788d"/></marker>
+<marker id="ret" viewBox="0 0 10 8" markerWidth="9" markerHeight="7" refX="9" refY="4" orient="auto"><path d="M0 0 L10 4 L0 8 Z" fill="#168154"/></marker>
+</defs>
+<style>text {font-family: "PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;fill:#172c42}</style>
+<rect width="1200" height="385" fill="white"/>
+<text x="40" y="49" font-size="28" text-anchor="start" font-weight="650">图 4　从离线制品到员工首次调用</text>
+<rect x="45" y="95" width="300" height="74" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="195.0" y="132.0" font-size="20" text-anchor="middle" font-weight="600">核对平台与制品</text>
+<text x="195.0" y="155.0" font-size="16" text-anchor="middle" font-weight="400">ARM64、摘要、镜像</text>
+<rect x="438" y="95" width="300" height="74" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="588.0" y="132.0" font-size="20" text-anchor="middle" font-weight="600">生成并检查配置</text>
+<text x="588.0" y="155.0" font-size="16" text-anchor="middle" font-weight="400">init / render / check</text>
+<rect x="835" y="95" width="300" height="74" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="985.0" y="132.0" font-size="20" text-anchor="middle" font-weight="600">部署独立实例</text>
+<text x="985.0" y="155.0" font-size="16" text-anchor="middle" font-weight="400">Compose 或 Kubernetes</text>
+<rect x="835" y="250" width="300" height="74" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="985.0" y="287.0" font-size="20" text-anchor="middle" font-weight="600">验证网关与身份源</text>
+<text x="985.0" y="310.0" font-size="16" text-anchor="middle" font-weight="400">先验证业务，再接 Host</text>
+<rect x="438" y="250" width="300" height="74" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="588.0" y="287.0" font-size="20" text-anchor="middle" font-weight="600">发布连接器并绑岗</text>
+<text x="588.0" y="310.0" font-size="16" text-anchor="middle" font-weight="400">平台发现、员工凭据</text>
+<rect x="45" y="250" width="300" height="74" rx="8" fill="#eff6ff" stroke="#adbdcd" stroke-width="1.5"/>
+<text x="195.0" y="287.0" font-size="20" text-anchor="middle" font-weight="600">用员工会话验收</text>
+<text x="195.0" y="310.0" font-size="16" text-anchor="middle" font-weight="400">读到资料、越权被拒</text>
+<path d="M345 132 H438" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<path d="M738 132 H835" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<path d="M985 169 V250" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<path d="M835 287 H738" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+<path d="M438 287 H345" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#req)"/>
+</svg>

@@ -1,0 +1,75 @@
+{
+  "apiVersion": "networking.istio.io/v1alpha3",
+  "kind": "EnvoyFilter",
+  "metadata": {
+    "name": "mvp-backend-audit",
+    "namespace": "higress-system"
+  },
+  "spec": {
+    "workloadSelector": {
+      "labels": {
+        "app": "higress-gateway"
+      }
+    },
+    "configPatches": [
+      {
+        "applyTo": "HTTP_FILTER",
+        "match": {
+          "context": "GATEWAY",
+          "listener": {
+            "filterChain": {
+              "filter": {
+                "name": "envoy.filters.network.http_connection_manager",
+                "subFilter": {
+                  "name": "extensions.istio.io/wasmplugin/higress-system.mcp-server.mvp"
+                }
+              }
+            }
+          }
+        },
+        "patch": {
+          "operation": "INSERT_BEFORE",
+          "value": {
+            "name": "envoy.filters.http.lua.mvp-request-trace",
+            "typed_config": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+              "clear_route_cache": false,
+              "default_source_code": {
+                "inline_string": "function envoy_on_request(handle)\n  local id = handle:headers():get(\"x-request-id\")\n  if id then handle:streamInfo():dynamicMetadata():set(\"mvp.audit\", \"request_id\", id) end\nend\nfunction envoy_on_response(handle)\n  local trace = handle:streamInfo():dynamicMetadata():get(\"mvp.audit\")\n  if trace and trace.request_id then handle:headers():replace(\"x-request-id\", trace.request_id) end\nend\n"
+              }
+            }
+          }
+        }
+      },
+      {
+        "applyTo": "HTTP_FILTER",
+        "match": {
+          "context": "GATEWAY",
+          "listener": {
+            "filterChain": {
+              "filter": {
+                "name": "envoy.filters.network.http_connection_manager",
+                "subFilter": {
+                  "name": "extensions.istio.io/wasmplugin/higress-system.mcp-server.mvp"
+                }
+              }
+            }
+          }
+        },
+        "patch": {
+          "operation": "INSERT_AFTER",
+          "value": {
+            "name": "envoy.filters.http.lua.mvp-audit",
+            "typed_config": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+              "clear_route_cache": false,
+              "default_source_code": {
+                "inline_string": "function envoy_on_request(handle)\n  local trace = handle:streamInfo():dynamicMetadata():get(\"mvp.audit\")\n  if trace and trace.request_id then handle:headers():replace(\"x-request-id\", trace.request_id) end\nend\nfunction envoy_on_response(handle)\n  handle:streamInfo():dynamicMetadata():set(\"mvp.audit\", \"http_status_before_mcp\", handle:headers():get(\":status\"))\nend\n"
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

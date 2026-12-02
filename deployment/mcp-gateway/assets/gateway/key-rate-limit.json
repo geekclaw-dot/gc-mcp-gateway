@@ -1,0 +1,107 @@
+{
+  "apiVersion": "extensions.higress.io/v1alpha1",
+  "kind": "WasmPlugin",
+  "metadata": {
+    "name": "key-rate-limit.mvp",
+    "namespace": "higress-system",
+    "resourceVersion": "2"
+  },
+  "spec": {
+    "url": "http://localhost:8002/plugins/key-rate-limit/2.0.0/plugin.wasm",
+    "phase": "UNSPECIFIED_PHASE",
+    "priority": 100,
+    "defaultConfigDisable": true,
+    "matchRules": [
+      {
+        "ingress": [
+          "mcp-mvp",
+          "mcp-vitaclaw",
+          "mcp-aggregate",
+          "mcp-aggregate-vitaclaw"
+        ],
+        "configDisable": false,
+        "config": {
+          "limit_by_header": "x-mvp-limit-key",
+          "limit_keys": [
+            {
+              "key": "00000000-0000-4000-8000-00000000000a:get_materials",
+              "query_per_second": 2
+            },
+            {
+              "key": "00000000-0000-4000-8000-00000000000a:get_supplement_status",
+              "query_per_second": 20
+            },
+            {
+              "key": "00000000-0000-4000-8000-00000000000a:get_operation",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_B_UUID__:get_materials",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_B_UUID__:get_supplement_status",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_B_UUID__:get_operation",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_B_UUID__:register_supplement",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_A_UUID__:get_materials",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_A_UUID__:get_supplement_status",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_A_UUID__:get_operation",
+              "query_per_second": 20
+            },
+            {
+              "key": "00000000-0000-4000-8000-00000000000a:alpha_lookup",
+              "query_per_second": 20
+            },
+            {
+              "key": "00000000-0000-4000-8000-00000000000a:beta_lookup",
+              "query_per_second": 20
+            },
+            {
+              "key": "00000000-0000-4000-8000-00000000000a:alpha_runtime_extra",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_B_UUID__:alpha_lookup",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_B_UUID__:beta_lookup",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_B_UUID__:alpha_runtime_extra",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_A_UUID__:alpha_lookup",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_A_UUID__:beta_lookup",
+              "query_per_second": 20
+            },
+            {
+              "key": "__DEMO_USER_A_UUID__:alpha_runtime_extra",
+              "query_per_second": 20
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "name": "mcp-gateway-deployment",
+  "version": "0.1.0",
+  "release_date": "2026-11-15",
+  "status": "release-candidate",
+  "entrypoint": "mcpctl",
+  "host_python_minimum": "3.7",
+  "validated_architecture": "linux/arm64",
+  "images": [
+    {
+      "digest": "sha256:9846006cb3cf2dafa942deab0e1d004ed30e219fbc9580438f9e3c58e7096422",
+      "image_id": "sha256:9846006cb3cf2dafa942deab0e1d004ed30e219fbc9580438f9e3c58e7096422",
+      "reference": "higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/all-in-one@sha256:9846006cb3cf2dafa942deab0e1d004ed30e219fbc9580438f9e3c58e7096422",
+      "role": "gateway"
+    },
+    {
+      "digest": "sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f",
+      "image_id": "sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f",
+      "reference": "python@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f",
+      "role": "python"
+    },
+    {
+      "digest": "sha256:3337e34dda27bd38ba9618a7755485923da625934a4c85f1d1935c766fff3b60",
+      "image_id": "sha256:3337e34dda27bd38ba9618a7755485923da625934a4c85f1d1935c766fff3b60",
+      "reference": "mcp-gateway-runtime:0.1.0",
+      "role": "runtime"
+    },
+    {
+      "digest": "sha256:6e3a315ffc5be3406e847663ee9e24dbda176510d241be6a35bf04b5a43d0e3b",
+      "image_id": "sha256:6e3a315ffc5be3406e847663ee9e24dbda176510d241be6a35bf04b5a43d0e3b",
+      "reference": "mcp-gateway-dynamic:0.1.0",
+      "role": "dynamic"
+    },
+    {
+      "digest": "sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0",
+      "image_id": "sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0",
+      "reference": "quay.io/keycloak/keycloak@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0",
+      "role": "keycloak"
+    }
+  ],
+  "offline_archive_sha256": "d2cff29a1a5d6ec7010f7d64d78a1b1f74a5508b7b48e675fd28845a4719ce33",
+  "host_integration": {
+    "bundled": false
+  },
+  "verification": "docs/verification.md",
+  "real_customer_integration": false,
+  "cloud_deployment_executed": false,
+  "validation": {
+    "host_final_backport": "PASS",
+    "compose_arm64": "PASS_cold_install_and_update",
+    "kubernetes_arm64": "PASS_k3s_1.35.5",
+    "kylin_v10_sp3_cli_and_offline_import": "PASS",
+    "authorization_and_credential_separation": "PASS",
+    "rate_limit": "PASS_2_success_38_rejected",
+    "concurrent_capacity": "PASS_six_requests_overflow_delta_3",
+    "fault_ejection_recovery": "PASS",
+    "configuration_rollback_stop_start": "PASS",
+    "amd64": "NOT_RUN",
+    "aliyun": "NOT_RUN",
+    "customer_integration": "NOT_RUN",
+    "new_browser_acceptance": "NOT_RUN",
+    "packaged_governance": "PASS_local_compose",
+    "backend_credential_rotation": "PASS_new_200_old_401_restored",
+    "demo_sso_recovery": "PASS_outage_503_zero_backend_hits_recovered"
+  },
+  "package_revision": "0.1.0-r2",
+  "revision_date": "2026-11-19"
+}

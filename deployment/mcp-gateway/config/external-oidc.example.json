@@ -1,0 +1,33 @@
+{
+  "api_version": "mcp-gateway/v1",
+  "project": "mcp-external-oidc",
+  "release": "0.1.0",
+  "bind_address": "127.0.0.1",
+  "console_bind_address": "127.0.0.1",
+  "keycloak_bind_address": "127.0.0.1",
+  "keycloak_public_url": "http://127.0.0.1:8081",
+  "platform": "linux/arm64",
+  "namespace": "mcp-gateway",
+  "gateway_namespace": "mcp-gateway",
+  "auth": {
+    "mode": "oidc-introspection",
+    "issuer": "https://oidc.example.invalid/realms/REPLACE_ME",
+    "introspection_url": "https://oidc.example.invalid/realms/REPLACE_ME/protocol/openid-connect/token/introspect",
+    "client_id": "REPLACE_ME",
+    "client_secret_file": "/absolute/path/to/oidc-client-secret"
+  },
+  "keycloak": {
+    "enabled": false,
+    "realm": "unused"
+  },
+  "gateway": {
+    "port": 8080,
+    "console_port": 8001
+  },
+  "kubernetes": {
+    "gateway_service_type": "ClusterIP",
+    "storage_size": "1Gi",
+    "storage_class": ""
+  },
+  "images": {}
+}

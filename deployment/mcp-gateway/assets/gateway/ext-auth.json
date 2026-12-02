@@ -1,0 +1,83 @@
+{
+  "apiVersion": "extensions.higress.io/v1alpha1",
+  "kind": "WasmPlugin",
+  "metadata": {
+    "name": "ext-auth.mvp",
+    "namespace": "higress-system",
+    "resourceVersion": "2"
+  },
+  "spec": {
+    "url": "http://localhost:8002/plugins/ext-auth/2.0.3/plugin.wasm",
+    "phase": "AUTHN",
+    "priority": 360,
+    "defaultConfigDisable": true,
+    "matchRules": [
+      {
+        "ingress": [
+          "mcp-mvp"
+        ],
+        "configDisable": false,
+        "config": {
+          "failure_mode_allow": false,
+          "status_on_error": 503,
+          "http_service": {
+            "endpoint_mode": "forward_auth",
+            "endpoint": {
+              "service_name": "mvp-auth.dns",
+              "service_port": 8080,
+              "service_host": "auth.mcp.test",
+              "path": "/authorize",
+              "request_method": "POST"
+            },
+            "timeout": 2500,
+            "authorization_request": {
+              "with_request_body": true,
+              "max_request_body_bytes": 65536,
+              "allowed_headers": [
+                {
+                  "exact": "content-type"
+                },
+                {
+                  "exact": "content-length"
+                },
+                {
+                  "exact": "x-request-id"
+                }
+              ]
+            },
+            "authorization_response": {
+              "allowed_upstream_headers": [
+                {
+                  "exact": "x-mvp-user"
+                },
+                {
+                  "exact": "x-mvp-principal-type"
+                },
+                {
+                  "exact": "x-mvp-method"
+                },
+                {
+                  "exact": "x-mvp-tool"
+                },
+                {
+                  "exact": "x-mvp-limit-key"
+                },
+                {
+                  "exact": "x-envoy-allow-mcp-tools"
+                },
+                {
+                  "exact": "x-request-id"
+                }
+              ],
+              "allowed_client_headers": [
+                {
+                  "exact": "x-request-id"
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}

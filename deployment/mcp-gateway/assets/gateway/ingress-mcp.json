@@ -1,0 +1,38 @@
+{
+  "apiVersion": "networking.k8s.io/v1",
+  "kind": "Ingress",
+  "metadata": {
+    "name": "mcp-mvp",
+    "namespace": "higress-system",
+    "creationTimestamp": "2000-01-01T00:00:00Z",
+    "resourceVersion": "2",
+    "annotations": {
+      "higress.io/destination": "mvp-fixtures.dns:8080",
+      "higress.io/request-header-control-remove": "Authorization",
+      "higress.io/proxy-next-upstream": "off",
+      "higress.io/timeout": "5"
+    }
+  },
+  "spec": {
+    "ingressClassName": "higress",
+    "rules": [
+      {
+        "http": {
+          "paths": [
+            {
+              "path": "/mcp",
+              "pathType": "Prefix",
+              "backend": {
+                "resource": {
+                  "apiGroup": "networking.higress.io",
+                  "kind": "McpBridge",
+                  "name": "default"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
