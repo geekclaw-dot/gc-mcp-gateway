@@ -1014,8 +1014,63 @@ def compose_base(config, state, context):
     )
 
 
+def read_live_mcpbridge(config, state, context):
+    command = compose_base(config, state, context) + [
+        "exec",
+        "-T",
+        "gateway",
+        "cat",
+        "/data/mcpbridges/default.yaml",
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            env=command_env(),
+        )
+    except OSError:
+        return None
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    try:
+        document = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+    registries = document.get("spec", {}).get("registries")
+    if not isinstance(registries, list):
+        return None
+    return registries
+
+
+def keep_console_service_sources(config, state, context, previous):
+    if not previous:
+        return
+    path = state / "gateway" / "mcpbridges" / "default.yaml"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    registries = document.get("spec", {}).get("registries")
+    if not isinstance(registries, list):
+        return
+    known = {item.get("name") for item in registries if isinstance(item, dict)}
+    extras = [
+        item
+        for item in previous
+        if isinstance(item, dict) and item.get("name") and item.get("name") not in known
+    ]
+    if not extras:
+        return
+    registries.extend(extras)
+    atomic_write(path, dump_json(document), 0o600)
+    run(
+        compose_base(config, state, context)
+        + ["cp", str(path), "gateway:/data/mcpbridges/default.yaml"]
+    )
+
+
 def sync_compose_gateway(config, state, context):
     compose = compose_base(config, state, context)
+    previous_sources = read_live_mcpbridge(config, state, context)
     run(
         compose
         + [
@@ -1052,6 +1107,7 @@ def sync_compose_gateway(config, state, context):
             "gateway:/etc/istio/config/mesh",
         ]
     )
+    keep_console_service_sources(config, state, context, previous_sources)
 
 
 def restart_compose_gateway(config, state, context):
