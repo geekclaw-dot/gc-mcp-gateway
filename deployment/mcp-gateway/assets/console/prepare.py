@@ -54,13 +54,16 @@ def build():
             image = "url(" + background + ")"
             if css.count(image) != 1:
                 raise ValueError("Unexpected Console background in " + name)
+            # The upstream login form reserves a square slot for its icon.
+            css = css.replace(".ant-pro-form-login-logo{height:70px;width:70px}",
+                              ".ant-pro-form-login-logo{height:34px;width:250px;max-width:90vw}")
             write(name, css.replace(image, "none"))
         for entry in jar.namelist():
             if entry.startswith(BASE) and entry.endswith(".html"):
                 html = jar.read(entry).decode().replace("Higress Console", BRAND)
                 html = html.replace('href="/higress.jpg" type="image/x-icon"', 'href="' + svg_uri(ICON) + '" type="image/svg+xml"')
                 for filename in (*replacements, *styles):
-                    html = html.replace(filename + '"', filename + '?brand=2"')
+                    html = html.replace(filename + '"', filename + '?brand=3"')
                 write(entry[len(BASE):], html)
 
 
