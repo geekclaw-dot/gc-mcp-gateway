@@ -32,6 +32,13 @@ def build():
     replacements = {
         "p_layout-fb57bc236c0e41d4a1aa.js": [
             ('src:c,alt:"logo"', 'src:' + logo + ',alt:' + alt),
+            # Keep the MCP group and its detail routes while flattening the AI menu.
+            ("return e.filter(n).map((function e(t){return Object.assign({},t,{name:s(t.name",
+             'return e.flatMap(item=>item.name==="menu.aiServiceManagement"'
+             '?[{name:"配置拓扑",path:"/mcp-topology.html"},...(item.children||[]).filter(child=>child.path==="/mcp/list"),{name:"审计记录",path:"/mcp-audit.html"}]:[item])'
+             '.filter(n).map((function e(t){return Object.assign({},t,{name:s(t.name'),
+            ('menuItemRender:function(e,t){return e.path?',
+             'menuItemRender:function(e,t){return ["/mcp-topology.html","/mcp-audit.html"].includes(e.path)?(0,o.tZ)("a",{href:e.path,children:t}):e.path?'),
             ("(0,o.tZ)(F,{}),", ""),  # upstream website navigation
             (",(0,o.tZ)(y,{})", ""),  # external support chatbot
         ],
@@ -122,7 +129,35 @@ def build():
                     html = html.replace('<div id="ice-container"></div>',
                         '<div id="ice-container"><p role="status" style="margin:12vh 8vw;font:18px sans-serif;color:#194779">'
                         + BRAND + ' · 正在加载管理台…</p></div>')
-                write(page, html)
+                write(page, html.replace("</body>", '<script defer src="/js/mcp-topology.js"></script></body>'))
+
+    source = Path(__file__).parent
+    for original, target in [("audit.html", "mcp-audit.html"), ("audit-ui.js", "js/mcp-audit.js"),
+                             ("admin.css", "css/mcp-admin.css"), ("topology.html", "mcp-topology.html"),
+                             ("topology.js", "js/mcp-topology.js"), ("topology.css", "css/mcp-topology.css")]:
+        write(target, (source / original).read_text(encoding="utf-8"))
+    install_audit_services()
+
+
+def install_audit_services():
+    audit_dir = Path("/data/mcp-audit")
+    audit_dir.mkdir(mode=0o700, exist_ok=True)
+    nginx = Path("/etc/nginx/plugin-server/nginx.conf")
+    config = nginx.read_text()
+    include = "include /data/gateway/console/console-nginx.conf;"
+    if include not in config:
+        if config.count("http {") != 1:
+            raise ValueError("Unexpected bundled nginx configuration")
+        nginx.write_text(config.replace("http {", "http {\n    " + include))
+    supervisor = Path("/etc/supervisor/conf.d/supervisord.conf")
+    config = supervisor.read_text()
+    for name, script in [("mcp-audit", "audit_server.py"), ("mcp-management-relay", "management_relay.py")]:
+        section = "[program:" + name + "]"
+        if section not in config:
+            config += ("\n" + section + "\ncommand=python3 -B /data/gateway/console/" + script +
+                       "\nautostart=true\nautorestart=true\npriority=1\nredirect_stderr=true\n"
+                       "stdout_logfile=/var/log/higress/" + name + ".log\nstdout_logfile_maxbytes=1MB\n")
+    supervisor.write_text(config)
 
 
 if __name__ == "__main__":
