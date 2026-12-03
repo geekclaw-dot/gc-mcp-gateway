@@ -85,7 +85,7 @@ class PackageContractTests(unittest.TestCase):
         ast.parse(
             MCPCTL.read_text(encoding="utf-8"),
             filename=str(MCPCTL),
-            feature_version=(3, 7),
+            **({"feature_version": (3, 7)} if sys.version_info >= (3, 8) else {}),
         )
 
     def test_demo_init_permissions_compose_and_kubernetes_contract(self):
@@ -1019,7 +1019,7 @@ class PackageContractTests(unittest.TestCase):
             with mock.patch.object(module.time, "sleep"):
                 module.wait_demo_identity(config)
         self.assertEqual(http.call_count, 2)
-        self.assertTrue(all(call.args == (issuer + "/.well-known/openid-configuration",)
+        self.assertTrue(all(call[0] == (issuer + "/.well-known/openid-configuration",)
                             for call in http.call_args_list))
 
     def test_demo_readiness_rejects_a_different_issuer(self):
@@ -1038,7 +1038,7 @@ class PackageContractTests(unittest.TestCase):
         with mock.patch.object(module.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
             with mock.patch.object(module, "run") as execute:
                 module.ensure_custom_images(config, images, "explicit-test")
-        self.assertTrue(all("build" not in call.args[0] and "pull" not in call.args[0]
+        self.assertTrue(all("build" not in call[0][0] and "pull" not in call[0][0]
                             for call in execute.call_args_list))
 
     def test_stateful_mcp_handshake_and_sse_response(self):
@@ -1073,10 +1073,10 @@ class PackageContractTests(unittest.TestCase):
                                                 "tools/list", {}, session)
         self.assertEqual(session, {"id": "test-session"})
         self.assertEqual((status, result), (200, {"tools": []}))
-        notification = http.call_args_list[1].args[0]
+        notification = http.call_args_list[1][0][0]
         self.assertNotIn("id", json.loads(notification.data))
         self.assertEqual(notification.get_header("Mcp-session-id"), "test-session")
-        self.assertEqual(http.call_args_list[2].args[0].get_header("Mcp-session-id"), "test-session")
+        self.assertEqual(http.call_args_list[2][0][0].get_header("Mcp-session-id"), "test-session")
 
 
 if __name__ == "__main__":

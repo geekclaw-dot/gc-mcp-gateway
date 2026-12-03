@@ -1,0 +1,815 @@
+#topology {
+  --topology-ink: #172b3a;
+  --topology-muted: #617384;
+  --topology-soft: #f4f7f9;
+  --topology-line: #d7e1e8;
+  --topology-brand: #194779;
+  --topology-brand-soft: #edf4fa;
+  --topology-consumer: #0f766e;
+  --topology-consumer-soft: #e8f6f3;
+  --topology-tool: #2956a3;
+  --topology-tool-soft: #edf2fb;
+  --topology-backend: #9a5b16;
+  --topology-backend-soft: #fff5e9;
+  --topology-warning: #a15c0a;
+  --topology-danger: #aa2e25;
+  color: var(--topology-ink);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  line-height: 1.5;
+}
+
+#topology * {
+  box-sizing: border-box;
+}
+
+#topology .mcp-topology-shell {
+  width: min(1440px, calc(100% - 32px));
+  margin: 24px auto 40px;
+}
+
+#topology .mcp-topology-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 22px;
+}
+
+#topology h1,
+#topology h2,
+#topology h3,
+#topology p {
+  margin-top: 0;
+}
+
+#topology h1 {
+  margin-bottom: 8px;
+  color: var(--topology-ink);
+  font-size: clamp(26px, 3vw, 38px);
+  font-weight: 680;
+  letter-spacing: -0.028em;
+  line-height: 1.16;
+}
+
+#topology .mcp-topology-heading h1 {
+  margin-bottom: 0;
+}
+
+#topology .mcp-topology-toolbar,
+#topology .mcp-topology-fatal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+#topology .mcp-topology-button,
+#topology .mcp-topology-node-action,
+#topology .mcp-topology-audit-link {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--topology-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--topology-brand);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1;
+  padding: 0 15px;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 160ms ease;
+}
+
+#topology .mcp-topology-button:hover,
+#topology .mcp-topology-node-action:hover,
+#topology .mcp-topology-audit-link:hover {
+  border-color: #8eabc2;
+  background: #f8fbfd;
+  color: #0f365e;
+  transform: translateY(-1px);
+}
+
+#topology .mcp-topology-button--primary,
+#topology .mcp-topology-node-action {
+  border-color: var(--topology-brand);
+  background: var(--topology-brand);
+  color: #fff;
+}
+
+#topology .mcp-topology-button--primary:hover,
+#topology .mcp-topology-node-action:hover {
+  border-color: #0f365e;
+  background: #0f365e;
+  color: #fff;
+}
+
+#topology .mcp-topology-node-action--quiet {
+  border-color: #c6d6e2;
+  background: #fff;
+  color: var(--topology-brand);
+}
+
+#topology .mcp-topology-audit-link {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 8px;
+}
+
+#topology .mcp-topology-audit-link span {
+  font-size: 17px;
+}
+
+#topology .mcp-topology-service-nav {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--topology-line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.88);
+  padding: 8px 10px;
+}
+
+#topology .mcp-topology-nav-label {
+  padding-left: 8px;
+  color: var(--topology-muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+#topology .mcp-topology-service-tabs {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+
+#topology .mcp-topology-service-tab {
+  display: inline-flex;
+  min-width: max-content;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--topology-muted);
+  font: inherit;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+#topology .mcp-topology-service-tab span {
+  color: var(--topology-ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+#topology .mcp-topology-service-tab small {
+  border-radius: 999px;
+  background: var(--topology-soft);
+  color: var(--topology-muted);
+  font-size: 10px;
+  padding: 2px 7px;
+}
+
+#topology .mcp-topology-service-tab:hover {
+  background: var(--topology-soft);
+}
+
+#topology .mcp-topology-service-tab.is-selected {
+  border-color: #c1d5e5;
+  background: var(--topology-brand-soft);
+}
+
+#topology .mcp-topology-service-tab.is-selected small {
+  background: #dbeaf5;
+  color: var(--topology-brand);
+}
+
+#topology .mcp-topology-status {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 18px;
+  color: var(--topology-muted);
+  font-size: 12px;
+}
+
+#topology .mcp-topology-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--topology-consumer);
+  box-shadow: 0 0 0 4px var(--topology-consumer-soft);
+}
+
+#topology .mcp-topology-status-dot.is-partial {
+  background: var(--topology-warning);
+  box-shadow: 0 0 0 4px var(--topology-backend-soft);
+}
+
+#topology .mcp-topology-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #b8ccdc;
+  border-top-color: var(--topology-brand);
+  border-radius: 50%;
+  animation: mcp-topology-spin 800ms linear infinite;
+}
+
+#topology .mcp-topology-notices {
+  margin-bottom: 14px;
+  border-left: 3px solid var(--topology-warning);
+  border-radius: 0 8px 8px 0;
+  background: var(--topology-backend-soft);
+  padding: 9px 14px;
+}
+
+#topology .mcp-topology-notices p {
+  margin: 0;
+  color: #72430f;
+  font-size: 12px;
+}
+
+#topology .mcp-topology-notices p + p {
+  margin-top: 4px;
+}
+
+#topology .mcp-topology-canvas {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(190px, 0.82fr) minmax(240px, 1fr) minmax(280px, 1.3fr);
+  gap: clamp(34px, 5vw, 82px);
+  min-height: 420px;
+  overflow: hidden;
+  border: 1px solid var(--topology-line);
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 1px 1px, rgba(25, 71, 121, 0.1) 1px, transparent 0)
+      0 0 / 24px 24px,
+    linear-gradient(130deg, #fbfdfe 0%, #f5f8fa 58%, #f8fafb 100%);
+  padding: clamp(22px, 3vw, 38px);
+}
+
+#topology .mcp-topology-connectors {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+#topology .mcp-topology-connector {
+  fill: none;
+  stroke: #8daabe;
+  stroke-linecap: round;
+  stroke-width: 1.4;
+}
+
+#topology .mcp-topology-connector.is-unresolved {
+  stroke: #c99557;
+  stroke-dasharray: 5 5;
+}
+
+#topology .mcp-topology-connector-dot {
+  fill: #63869f;
+}
+
+#topology .mcp-topology-connector-dot.is-unresolved {
+  fill: #c99557;
+}
+
+#topology .mcp-topology-tier,
+#topology .mcp-topology-output-group {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+#topology .mcp-topology-tier--service {
+  align-self: center;
+}
+
+#topology .mcp-topology-tier--outputs {
+  display: grid;
+  align-content: center;
+  gap: 26px;
+}
+
+#topology .mcp-topology-tier-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 11px;
+}
+
+#topology .mcp-topology-tier-heading h2 {
+  margin: 0;
+  color: var(--topology-muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+#topology .mcp-topology-node-stack {
+  display: grid;
+  gap: 10px;
+}
+
+#topology .mcp-topology-node {
+  position: relative;
+  display: grid;
+  min-height: 88px;
+  align-content: center;
+  gap: 3px;
+  overflow: hidden;
+  border: 1px solid var(--topology-line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--topology-ink);
+  padding: 13px 14px 13px 17px;
+  text-decoration: none;
+  box-shadow: 0 5px 18px rgba(28, 55, 78, 0.045);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+#topology .mcp-topology-node::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 4px;
+  background: var(--topology-brand);
+  content: "";
+}
+
+#topology .mcp-topology-node:hover {
+  border-color: #9eb8ca;
+  box-shadow: 0 10px 26px rgba(28, 55, 78, 0.1);
+  transform: translateY(-2px);
+}
+
+#topology .mcp-topology-node--consumer::before {
+  background: var(--topology-consumer);
+}
+
+#topology .mcp-topology-node--tool::before {
+  background: var(--topology-tool);
+}
+
+#topology .mcp-topology-node--backend::before {
+  background: var(--topology-backend);
+}
+
+#topology .mcp-topology-node.is-unresolved {
+  border-style: dashed;
+  background: var(--topology-backend-soft);
+}
+
+#topology .mcp-topology-node-kicker {
+  color: var(--topology-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+#topology .mcp-topology-node strong {
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 680;
+}
+
+#topology .mcp-topology-node-foot {
+  overflow: hidden;
+  color: var(--topology-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#topology .mcp-topology-service-card {
+  border: 1px solid #b9cede;
+  border-radius: 16px;
+  background: #fff;
+  padding: 20px;
+  box-shadow: 0 16px 42px rgba(25, 71, 121, 0.12);
+}
+
+#topology .mcp-topology-service-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 15px;
+}
+
+#topology .mcp-topology-type,
+#topology .mcp-topology-auth {
+  display: inline-flex;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 4px 8px;
+}
+
+#topology .mcp-topology-type {
+  background: var(--topology-brand-soft);
+  color: var(--topology-brand);
+}
+
+#topology .mcp-topology-auth {
+  background: var(--topology-consumer-soft);
+  color: var(--topology-consumer);
+}
+
+#topology .mcp-topology-service-card h3 {
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+  font-size: clamp(19px, 2vw, 25px);
+  letter-spacing: -0.02em;
+}
+
+#topology .mcp-topology-service-card > p {
+  min-height: 42px;
+  margin-bottom: 16px;
+  color: var(--topology-muted);
+  font-size: 12px;
+}
+
+#topology .mcp-topology-service-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+#topology .mcp-topology-node-action {
+  flex: 1;
+  min-height: 34px;
+  padding-inline: 10px;
+}
+
+#topology .mcp-topology-empty-node {
+  display: grid;
+  min-height: 88px;
+  align-content: center;
+  gap: 4px;
+  border: 1px dashed #c7d5df;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.62);
+  padding: 13px 15px;
+}
+
+#topology .mcp-topology-empty-node strong {
+  font-size: 13px;
+}
+
+#topology .mcp-topology-empty-node span {
+  color: var(--topology-muted);
+  font-size: 11px;
+}
+
+#topology .mcp-topology-empty-node--warning {
+  border-color: #dfbd91;
+  background: rgba(255, 245, 233, 0.8);
+}
+
+#topology .mcp-topology-empty-node.is-action {
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    transform 160ms ease;
+}
+
+#topology .mcp-topology-empty-node.is-action:hover {
+  border-color: #9eb8ca;
+  background: #fff;
+  transform: translateY(-1px);
+}
+
+#topology .mcp-topology-empty-action {
+  margin-top: 5px;
+  color: var(--topology-brand);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+#topology .mcp-topology-skeleton {
+  display: grid;
+  grid-template-columns: 0.82fr 1fr 1.3fr;
+  gap: clamp(34px, 5vw, 82px);
+  min-height: 390px;
+  border: 1px solid var(--topology-line);
+  border-radius: 18px;
+  background: #f7fafc;
+  padding: 38px;
+}
+
+#topology .mcp-topology-skeleton span {
+  min-height: 88px;
+  align-self: center;
+  border-radius: 12px;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(224, 232, 238, 0.72),
+      rgba(244, 247, 249, 0.92),
+      rgba(224, 232, 238, 0.72)
+    );
+  background-size: 220% 100%;
+  animation: mcp-topology-shimmer 1.3s ease-in-out infinite;
+}
+
+#topology .mcp-topology-skeleton span:nth-child(2),
+#topology .mcp-topology-skeleton span:nth-child(4) {
+  margin-top: 110px;
+}
+
+#topology .mcp-topology-fatal,
+#topology .mcp-topology-empty-state {
+  border: 1px solid var(--topology-line);
+  border-radius: 16px;
+  background: #fff;
+  padding: clamp(28px, 5vw, 56px);
+  box-shadow: 0 16px 48px rgba(28, 55, 78, 0.06);
+}
+
+#topology .mcp-topology-fatal {
+  border-top: 4px solid var(--topology-danger);
+}
+
+#topology .mcp-topology-fatal h2,
+#topology .mcp-topology-empty-state strong {
+  display: block;
+  margin-bottom: 10px;
+  font-size: clamp(18px, 2vw, 22px);
+}
+
+#topology .mcp-topology-empty-state > div:first-child {
+  display: grid;
+  gap: 8px;
+  max-width: 680px;
+}
+
+#topology .mcp-topology-fatal > p {
+  max-width: 620px;
+  color: var(--topology-muted);
+}
+
+#topology .mcp-topology-fatal-actions {
+  justify-content: flex-start;
+  margin-top: 22px;
+}
+
+#topology .mcp-topology-empty-state {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+#topology .mcp-topology-create-grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 20px;
+}
+
+#topology .mcp-topology-create-card {
+  display: grid;
+  min-height: 112px;
+  align-content: space-between;
+  gap: 9px;
+  border: 1px solid var(--topology-line);
+  border-radius: 12px;
+  background: var(--topology-soft);
+  color: var(--topology-ink);
+  padding: 16px;
+  text-decoration: none;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    transform 160ms ease;
+}
+
+#topology .mcp-topology-create-card:hover {
+  border-color: #9eb8ca;
+  background: var(--topology-brand-soft);
+  transform: translateY(-2px);
+}
+
+#topology .mcp-topology-create-card small {
+  color: var(--topology-muted);
+  font-size: 11px;
+}
+
+#topology .mcp-topology-create-card strong {
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+#topology :where(a, button, select, [tabindex]):focus-visible {
+  outline: 3px solid #6aa6d8;
+  outline-offset: 3px;
+}
+
+#topology .mcp-topology-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.mcp-topology-route-hint {
+  position: fixed;
+  z-index: 1200;
+  right: 22px;
+  bottom: 22px;
+  max-width: min(420px, calc(100vw - 32px));
+  border: 1px solid #e3c192;
+  border-radius: 10px;
+  background: #fffaf2;
+  box-shadow: 0 12px 34px rgba(42, 55, 66, 0.16);
+  color: #70420e;
+  font:
+    13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  padding: 12px 15px;
+}
+
+.mcp-topology-route-focus {
+  outline: 3px solid #6aa6d8;
+  outline-offset: -3px;
+  background: #edf5fb !important;
+}
+
+@keyframes mcp-topology-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes mcp-topology-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@media (max-width: 1040px) {
+  #topology .mcp-topology-canvas {
+    grid-template-columns: minmax(170px, 0.75fr) minmax(220px, 0.95fr) minmax(250px, 1.25fr);
+    gap: 30px;
+    padding: 24px;
+  }
+
+  #topology .mcp-topology-skeleton {
+    gap: 30px;
+  }
+}
+
+@media (max-width: 760px) {
+  #topology .mcp-topology-shell {
+    width: min(100% - 22px, 680px);
+    margin-top: 18px;
+  }
+
+  #topology .mcp-topology-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  #topology .mcp-topology-toolbar {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  #topology .mcp-topology-service-nav {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  #topology .mcp-topology-nav-label {
+    padding: 2px 8px;
+  }
+
+  #topology .mcp-topology-canvas {
+    grid-template-columns: 1fr;
+    gap: 30px;
+    min-height: auto;
+    padding: 20px;
+  }
+
+  #topology .mcp-topology-tier--service {
+    align-self: auto;
+  }
+
+  #topology .mcp-topology-tier--outputs {
+    gap: 26px;
+  }
+
+  #topology .mcp-topology-node,
+  #topology .mcp-topology-empty-node {
+    min-height: 74px;
+  }
+
+  #topology .mcp-topology-skeleton {
+    grid-template-columns: 1fr;
+    min-height: 520px;
+    padding: 20px;
+  }
+
+  #topology .mcp-topology-skeleton span:nth-child(n) {
+    margin: 0;
+    min-height: 76px;
+  }
+
+  #topology .mcp-topology-create-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 430px) {
+  #topology .mcp-topology-service-actions,
+  #topology .mcp-topology-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  #topology .mcp-topology-button,
+  #topology .mcp-topology-audit-link {
+    width: 100%;
+  }
+
+  #topology .mcp-topology-audit-link {
+    justify-content: flex-start;
+  }
+
+  #topology .mcp-topology-create-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #topology .mcp-topology-button,
+  #topology .mcp-topology-node,
+  #topology .mcp-topology-node-action,
+  #topology .mcp-topology-audit-link {
+    transition: none;
+  }
+
+  #topology .mcp-topology-spinner,
+  #topology .mcp-topology-skeleton span {
+    animation: none;
+  }
+}
+
+@media print {
+  #topology .mcp-topology-toolbar,
+  #topology .mcp-topology-service-nav {
+    display: none;
+  }
+
+  #topology .mcp-topology-canvas {
+    overflow: visible;
+    background: #fff;
+  }
+
+  #topology .mcp-topology-node,
+  #topology .mcp-topology-service-card {
+    box-shadow: none;
+  }
+}

@@ -19,3 +19,5 @@ r3 沿用原 ARM64 镜像。安装包在启动时从镜像提取管理页面并�
 r4 将管理台标识更新为「企小勤 MCP 安全网关」，继续使用相同的 ARM64 镜像。
 
 r5 修复管理台加载和连接信息，新增[现场网页演示步骤](../../deployment/mcp-gateway/docs/console-demo.zh-CN.md)。
+
+r6 增加[配置拓扑与审计](../../deployment/mcp-gateway/docs/topology-audit.zh-CN.md)。包内 30 项测试在麒麟主机通过；同机实测包括从节点进入原表单、按请求 ID 查询业务失败和重启后查询原记录。

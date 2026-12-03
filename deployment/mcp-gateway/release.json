@@ -63,6 +63,6 @@
     "backend_credential_rotation": "PASS_new_200_old_401_restored",
     "demo_sso_recovery": "PASS_outage_503_zero_backend_hits_recovered"
   },
-  "package_revision": "0.1.0-r5",
+  "package_revision": "0.1.0-r6",
   "revision_date": "2026-12-02"
 }
