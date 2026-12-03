@@ -4,6 +4,10 @@
 
 先在已授权的测试主机安装验证，再按本单位流程进入阿里云UAT或客户环境。真实业务接口接入不包含在本次交付中。
 
+客户管理员使用「企小勤 MCP 安全网关」管理台。默认入口为部署主机的 `http://127.0.0.1:8001`。首次打开时设置管理员，登录后可查看路由和 MCP 工具。页面标识和登录资源随包提供，顶部保留语言切换和账户菜单。
+
+[现场演示步骤](docs/console-demo.zh-CN.md)从网页发布一个只读 REST 工具，提供可粘贴的 OpenAPI 文档和查询命令。
+
 ## 从哪里开始
 
 | 使用者 | 入口 |
@@ -32,6 +36,8 @@ MCP_CONFIG="$PWD/../mcp-uat.json"
 MCP_STATE="$PWD/../mcp-uat-state"
 MCP_DOCKER_CONTEXT=default
 ./mcpctl --config "$MCP_CONFIG" --state-dir "$MCP_STATE" init
+# 原生麒麟以 root 安装并使用本例固定版本的 Keycloak 时，容器以 UID 1000 读取私密导入文件
+if [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ]; then chown 1000 "$MCP_STATE/secrets/realm.json"; fi
 ./mcpctl --config "$MCP_CONFIG" --state-dir "$MCP_STATE" check
 ./mcpctl --config "$MCP_CONFIG" --state-dir "$MCP_STATE" up --context "$MCP_DOCKER_CONTEXT"
 ./mcpctl --config "$MCP_CONFIG" --state-dir "$MCP_STATE" verify --context "$MCP_DOCKER_CONTEXT" --functional
@@ -49,6 +55,6 @@ Compose运行成功与Kubernetes运行成功分别记录。具体实测环境及
 
 ## 版本与数据
 
-VitaClaw Host 由平台方单独交付。员工会话接入的配置与运行时要求见[接入说明](docs/host-integration.zh-CN.md)。
+本地 VitaClaw UAT 使用 PR #104 的等价回移候选，来源见 `release.json`。VitaClaw Host 版本由其部署方管理。网关员工会话模式按[接入说明](docs/host-integration.zh-CN.md)选择与配置匹配的运行时镜像。
 
 保留状态目录和数据卷。更新前先备份；`stop`保留卷。fixtures演示后端的写入结果只存于进程内存，重启后不保证保留。离线转移需携带镜像tar、manifest和containerd恢复脚本；生成状态和私密备份不能放入发布归档。升级、回退、凭据轮换及排障步骤见运维手册。

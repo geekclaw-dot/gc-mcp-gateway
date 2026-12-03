@@ -69,6 +69,18 @@ def logical_gateway_documents(kubernetes, configmap_name):
 
 
 class PackageContractTests(unittest.TestCase):
+    def test_console_bootstrap_survives_rerender_on_bound_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            state = Path(root) / "state"
+            run_cli(DEMO_CONFIG, state, "init")
+            bound = os.open(str(state / "gateway"), os.O_RDONLY)
+            try:
+                run_cli(DEMO_CONFIG, state, "render", "--target", "compose")
+                with os.fdopen(os.open("console/prepare.py", os.O_RDONLY, dir_fd=bound)) as script:
+                    self.assertEqual(script.read(), (PACKAGE / "assets/console/prepare.py").read_text())
+            finally:
+                os.close(bound)
+
     def test_cli_is_python_37_syntax(self):
         ast.parse(
             MCPCTL.read_text(encoding="utf-8"),

@@ -567,6 +567,11 @@ def keycloak_token_url(config):
     )
 
 
+# Generate the presentation resources before the stock image entrypoint starts.
+CONSOLE_START = ["sh", "-ec", "python3 /data/gateway/console/prepare.py && exec supervisord -c /etc/supervisor/conf.d/supervisord.conf"]
+GATEWAY_ENV = {"GATEWAY_CONCURRENCY": "2", "JVM_ARGS": "-Xbootclasspath/a:/tmp/mcp-console-ui"}
+
+
 def compose_document(config, state, images):
     auth = config["auth"]
     services = {}
@@ -664,7 +669,8 @@ def compose_document(config, state, images):
     }
     services["gateway"] = {
         "image": images["gateway"],
-        "environment": {"GATEWAY_CONCURRENCY": "2"},
+        "environment": dict(GATEWAY_ENV, MCP_CONSOLE_GATEWAY_PORT=str(config["gateway"]["port"])),
+        "entrypoint": CONSOLE_START,
         "platform": config["platform"],
         "ports": [
             "%s:%d:8080" % (config["bind_address"], config["gateway"]["port"]),
@@ -883,7 +889,7 @@ def gateway_file_map(documents):
         "EnvoyFilter": "envoyfilters",
         "Ingress": "ingresses",
     }
-    files = {}
+    files = {"console/prepare.py": (ASSETS_DIR / "console" / "prepare.py").read_text(encoding="utf-8")}
     for document in documents:
         kind = document.get("kind")
         if kind not in groups:
@@ -899,9 +905,15 @@ def gateway_file_map(documents):
 
 def write_gateway_bundle(state, documents):
     gateway_dir = state / "gateway"
-    if gateway_dir.exists():
-        shutil.rmtree(str(gateway_dir))
+    # Docker bind mounts follow the directory inode across repeated renders.
+    if gateway_dir.is_symlink():
+        raise PackageError("gateway state must be a directory")
     ensure_dir(gateway_dir)
+    for child in gateway_dir.iterdir():
+        if child.is_symlink() or child.is_file():
+            child.unlink()
+        else:
+            shutil.rmtree(str(child))
     files = gateway_file_map(documents)
     for relative, text in files.items():
         atomic_write(gateway_dir / relative, text, 0o600)
@@ -1746,7 +1758,8 @@ def kubernetes_documents(config, state, images, versions):
                     "containers": [{
                         "name": "gateway",
                         "image": images["gateway"],
-                        "env": [{"name": "GATEWAY_CONCURRENCY", "value": "2"}],
+                        "command": CONSOLE_START,
+                        "env": [{"name": k, "value": v} for k, v in GATEWAY_ENV.items()],
                         "imagePullPolicy": "IfNotPresent",
                         "readinessProbe": {"tcpSocket": {"port": 8080}, "periodSeconds": 2},
                         "ports": [
