@@ -7,6 +7,8 @@
   --topology-brand-soft: #edf4fa;
   --topology-consumer: #0f766e;
   --topology-consumer-soft: #e8f6f3;
+  --topology-host: #3d5a73;
+  --topology-host-soft: #eef3f7;
   --topology-tool: #2956a3;
   --topology-tool-soft: #edf2fb;
   --topology-backend: #9a5b16;
@@ -27,6 +29,15 @@
 #topology .mcp-topology-shell {
   width: min(1440px, calc(100% - 32px));
   margin: 24px auto 40px;
+}
+
+.ant-pro-layout #topology .mcp-topology-shell {
+  width: 100%;
+  margin: 0 0 24px;
+}
+
+.ant-pro-layout #topology .mcp-topology-heading h1 {
+  display: none;
 }
 
 #topology .mcp-topology-heading {
@@ -256,17 +267,22 @@
 #topology .mcp-topology-canvas {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(190px, 0.82fr) minmax(240px, 1fr) minmax(280px, 1.3fr);
-  gap: clamp(34px, 5vw, 82px);
+  grid-template-columns:
+    minmax(170px, 0.9fr)
+    minmax(140px, 0.7fr)
+    minmax(220px, 1.15fr)
+    minmax(160px, 0.95fr)
+    minmax(160px, 0.95fr);
+  gap: clamp(12px, 1.6vw, 24px);
   min-height: 420px;
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid var(--topology-line);
   border-radius: 18px;
   background:
     radial-gradient(circle at 1px 1px, rgba(25, 71, 121, 0.1) 1px, transparent 0)
       0 0 / 24px 24px,
     linear-gradient(130deg, #fbfdfe 0%, #f5f8fa 58%, #f8fafb 100%);
-  padding: clamp(22px, 3vw, 38px);
+  padding: clamp(18px, 2.4vw, 28px);
 }
 
 #topology .mcp-topology-connectors {
@@ -306,14 +322,19 @@
   min-width: 0;
 }
 
-#topology .mcp-topology-tier--service {
+#topology .mcp-topology-tier--upstream,
+#topology .mcp-topology-tier--host,
+#topology .mcp-topology-tier--gateway,
+#topology .mcp-topology-tier--backends,
+#topology .mcp-topology-tier--tools {
   align-self: center;
 }
 
-#topology .mcp-topology-tier--outputs {
-  display: grid;
-  align-content: center;
-  gap: 26px;
+#topology .mcp-topology-tier--tools .mcp-topology-node-stack,
+#topology .mcp-topology-tier--backends .mcp-topology-node-stack,
+#topology .mcp-topology-tier--upstream .mcp-topology-node-stack {
+  max-height: none;
+  overflow: visible;
 }
 
 #topology .mcp-topology-tier-heading {
@@ -328,8 +349,8 @@
   color: var(--topology-muted);
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-transform: none;
 }
 
 #topology .mcp-topology-node-stack {
@@ -377,6 +398,21 @@
   background: var(--topology-consumer);
 }
 
+#topology .mcp-topology-node--host::before {
+  background: var(--topology-host);
+}
+
+#topology .mcp-topology-node--host.is-placeholder {
+  border-style: dashed;
+  background: var(--topology-host-soft);
+  cursor: default;
+}
+
+#topology .mcp-topology-node--host.is-placeholder:hover {
+  transform: none;
+  box-shadow: 0 5px 18px rgba(28, 55, 78, 0.045);
+}
+
 #topology .mcp-topology-node--tool::before {
   background: var(--topology-tool);
 }
@@ -394,12 +430,12 @@
   color: var(--topology-muted);
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-transform: none;
 }
 
 #topology .mcp-topology-node strong {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   font-size: 15px;
   font-weight: 680;
 }
@@ -410,6 +446,20 @@
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+#topology .mcp-topology-node--consumer .mcp-topology-node-foot,
+#topology .mcp-topology-node-tools {
+  overflow: visible;
+  color: var(--topology-muted);
+  font-size: 11px;
+  text-overflow: unset;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#topology .mcp-topology-node-tools {
+  color: var(--topology-ink);
 }
 
 #topology .mcp-topology-service-card {
@@ -459,6 +509,38 @@
   margin-bottom: 16px;
   color: var(--topology-muted);
   font-size: 12px;
+}
+
+#topology .mcp-topology-gateway-card > p {
+  min-height: 0;
+  margin-bottom: 12px;
+}
+
+#topology .mcp-topology-config-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+#topology .mcp-topology-config-list > div {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+#topology .mcp-topology-config-list dt {
+  color: var(--topology-muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+#topology .mcp-topology-config-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--topology-ink);
+  font-size: 12px;
+  font-weight: 650;
 }
 
 #topology .mcp-topology-service-actions {
@@ -522,13 +604,13 @@
 
 #topology .mcp-topology-skeleton {
   display: grid;
-  grid-template-columns: 0.82fr 1fr 1.3fr;
-  gap: clamp(34px, 5vw, 82px);
+  grid-template-columns: 0.9fr 0.7fr 1.15fr 0.95fr 0.95fr;
+  gap: clamp(18px, 2.4vw, 36px);
   min-height: 390px;
   border: 1px solid var(--topology-line);
   border-radius: 18px;
   background: #f7fafc;
-  padding: 38px;
+  padding: 28px;
 }
 
 #topology .mcp-topology-skeleton span {
@@ -546,9 +628,8 @@
   animation: mcp-topology-shimmer 1.3s ease-in-out infinite;
 }
 
-#topology .mcp-topology-skeleton span:nth-child(2),
-#topology .mcp-topology-skeleton span:nth-child(4) {
-  margin-top: 110px;
+#topology .mcp-topology-skeleton span:nth-child(3) {
+  min-height: 220px;
 }
 
 #topology .mcp-topology-fatal,
@@ -688,15 +769,15 @@
   }
 }
 
-@media (max-width: 1040px) {
+@media (max-width: 1180px) {
   #topology .mcp-topology-canvas {
-    grid-template-columns: minmax(170px, 0.75fr) minmax(220px, 0.95fr) minmax(250px, 1.25fr);
-    gap: 30px;
-    padding: 24px;
+    grid-template-columns: minmax(150px, 0.9fr) minmax(120px, 0.7fr) minmax(190px, 1.15fr) minmax(140px, 0.95fr) minmax(140px, 0.95fr);
+    gap: 16px;
+    padding: 18px;
   }
 
   #topology .mcp-topology-skeleton {
-    gap: 30px;
+    gap: 16px;
   }
 }
 
@@ -733,12 +814,19 @@
     padding: 20px;
   }
 
-  #topology .mcp-topology-tier--service {
+  #topology .mcp-topology-tier--upstream,
+  #topology .mcp-topology-tier--host,
+  #topology .mcp-topology-tier--gateway,
+  #topology .mcp-topology-tier--backends,
+  #topology .mcp-topology-tier--tools {
     align-self: auto;
   }
 
-  #topology .mcp-topology-tier--outputs {
-    gap: 26px;
+  #topology .mcp-topology-tier--tools .mcp-topology-node-stack,
+  #topology .mcp-topology-tier--backends .mcp-topology-node-stack,
+  #topology .mcp-topology-tier--upstream .mcp-topology-node-stack {
+    max-height: none;
+    overflow: visible;
   }
 
   #topology .mcp-topology-node,

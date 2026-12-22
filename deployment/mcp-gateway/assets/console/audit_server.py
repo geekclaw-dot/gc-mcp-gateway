@@ -21,6 +21,7 @@ LISTEN_PORT = 19181
 USER_INFO_URL = "http://127.0.0.1:18002/user/info"
 DATA_DIR = Path("/data/mcp-audit")
 GATEWAY_LOG = DATA_DIR / "calls.jsonl"
+GOVERNANCE_LOG = DATA_DIR / "governance.jsonl"
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
 MAX_LINE = 1024 * 1024
@@ -28,8 +29,14 @@ MAX_IDENTITY_RESPONSE = 64 * 1024
 MAX_CREDENTIAL_HEADER = 8192
 HEAD_SAMPLE = 512
 AUTH_TIMEOUT = 3.0
+GATEWAY_HOST = "127.0.0.1"
+GATEWAY_PORT = 8080
+TOOLS_TIMEOUT = 8.0
+MAX_TOOLS_RESPONSE = 2 * 1024 * 1024
 UNKNOWN = "unknown"
 OUTCOMES = {"success", "denied", "error", "unknown"}
+ACCESS_TYPES = {"config", "call", "discovery"}
+DISCOVERY_ACTIONS = ("initialize", "notifications/initialized", "tools/list")
 CONFIG_SUMMARY_FIELDS = ("后端", "域名", "描述", "认证", "工具配置", "授权名单")
 CONFIG_SUMMARY_ALLOWED = set(CONFIG_SUMMARY_FIELDS)
 IDENTIFIER_RE = re.compile(r"[A-Za-z0-9._:@-]{1,128}")
@@ -196,6 +203,46 @@ def is_mcp_access(record):
             "mcp_method",
         )
     )
+
+
+def governance_event(record):
+    if not isinstance(record, dict):
+        return None
+    service = safe_label(record.get("service"))
+    if service != UNKNOWN and not safe_identifier(service):
+        service = UNKNOWN
+    user_id = safe_label(record.get("user_id"))
+    if user_id != UNKNOWN and not safe_identifier(user_id):
+        user_id = UNKNOWN
+    method = safe_label(record.get("method"))
+    reason = safe_label(record.get("reason"))
+    decision = record.get("decision")
+    status = status_number(record.get("status"))
+    if decision == "deny" or (status in (401, 403, 429, 503) and decision != "observe"):
+        outcome = "denied"
+    elif decision in ("allow", "observe"):
+        outcome = "success"
+    else:
+        outcome = UNKNOWN
+    action = method if reason in (UNKNOWN, "") else method + " / " + reason
+    request_id = safe_label(record.get("request_id"))
+    if request_id != UNKNOWN and not safe_identifier(request_id):
+        request_id = UNKNOWN
+    return {
+        "time": canonical_time(record.get("time")),
+        "kind": "mcp",
+        "actor": user_id,
+        "service": service,
+        "tool": safe_label(record.get("tool")),
+        "action": action,
+        "outcome": outcome,
+        "status": status,
+        "request_id": request_id,
+        "duration_ms": duration_number(record.get("elapsed_ms")),
+        "resource": "",
+        "phase": "",
+        "summary": [],
+    }
 
 
 def gateway_event(record):
@@ -366,12 +413,70 @@ def verify_identity(cookie, authorization, user_info_url=USER_INFO_URL,
     return actor.strip()
 
 
+def parse_tools_payload(raw):
+    text = raw.decode("utf-8")
+    candidates = []
+    stripped = text.strip()
+    if stripped.startswith("{"):
+        candidates.append(stripped)
+    for line in text.splitlines():
+        if line.startswith("data:"):
+            candidates.append(line[5:].strip())
+    for candidate in candidates:
+        if not candidate:
+            continue
+        payload = json.loads(candidate)
+        tools = payload.get("result", {}).get("tools") if isinstance(payload, dict) else None
+        if isinstance(tools, list):
+            parsed = []
+            for tool in tools:
+                if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+                    continue
+                name = tool["name"].strip()
+                if not name or len(name) > 128:
+                    continue
+                description = tool.get("description")
+                if not isinstance(description, str):
+                    description = ""
+                parsed.append({
+                    "name": name,
+                    "description": description.strip()[:500],
+                })
+            return parsed
+    raise ValueError("tools response missing")
+
+
+def list_live_tools(name, gateway_port=GATEWAY_PORT, timeout=TOOLS_TIMEOUT):
+    if not safe_identifier(name):
+        raise QueryError
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()
+    connection = http.client.HTTPConnection(GATEWAY_HOST, gateway_port, timeout=timeout)
+    try:
+        connection.request(
+            "POST",
+            "/mcp-servers/" + name,
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+            },
+        )
+        response = connection.getresponse()
+        raw = response.read(MAX_TOOLS_RESPONSE + 1)
+        if response.status != 200 or len(raw) > MAX_TOOLS_RESPONSE:
+            raise OSError("tools unavailable")
+        return parse_tools_payload(raw)
+    finally:
+        connection.close()
+
+
 class AuditStore:
     def __init__(self, data_dir=DATA_DIR, gateway_log=GATEWAY_LOG,
-                 admin_log=None):
+                 admin_log=None, governance_log=None):
         self.data_dir = Path(data_dir)
         self.gateway_log = Path(gateway_log)
         self.admin_log = Path(admin_log) if admin_log else self.data_dir / "admin.jsonl"
+        self.governance_log = Path(governance_log) if governance_log else self.data_dir / "governance.jsonl"
         self.database = self.data_dir / "audit.sqlite3"
         self.lock = threading.RLock()
         self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -439,6 +544,7 @@ class AuditStore:
         with self.lock:
             self._sync_file(self.admin_log, "config", config_event)
             self._sync_file(self.gateway_log, "mcp", gateway_event)
+            self._sync_file(self.governance_log, "governance", governance_event)
 
     def _source_paths(self, source_path):
         paths = []
@@ -620,6 +726,28 @@ class AuditStore:
             clauses.append("outcome = ?")
             parameters.append(outcome)
 
+        access_type = self._query_text(query, "type")
+        if access_type is not None:
+            if access_type not in ACCESS_TYPES:
+                raise QueryError
+            if access_type == "config":
+                clauses.append("kind = ?")
+                parameters.append("config")
+            elif access_type == "call":
+                clauses.append("(kind = ? AND (action = ? OR action LIKE ?))")
+                parameters.extend(("mcp", "tools/call", "tools/call / %"))
+            else:
+                clauses.append(
+                    "(kind = ? AND (action IN (?, ?, ?) OR action LIKE ? OR action LIKE ? OR action LIKE ?))"
+                )
+                parameters.extend((
+                    "mcp",
+                    *DISCOVERY_ACTIONS,
+                    "initialize / %",
+                    "notifications/initialized / %",
+                    "tools/list / %",
+                ))
+
         limit_values = query.get("limit", [])
         if not limit_values:
             limit = DEFAULT_LIMIT
@@ -636,7 +764,7 @@ class AuditStore:
 
         allowed = {
             "from", "to", "actor", "service", "tool", "outcome", "result",
-            "request_id", "limit",
+            "request_id", "limit", "type",
         }
         if any(name not in allowed for name in query):
             raise QueryError
@@ -676,6 +804,18 @@ class AuditStore:
                     )
                 )
                 OR e.phase NOT IN ('start', 'finish')
+            )
+            AND NOT (
+                e.kind = 'mcp'
+                AND e.request_id <> 'unknown'
+                AND instr(e.action, ' / ') = 0
+                AND EXISTS (
+                    SELECT 1
+                    FROM events AS decided
+                    WHERE decided.kind = 'mcp'
+                      AND decided.request_id = e.request_id
+                      AND instr(decided.action, ' / ') > 0
+                )
             )
         """
         if clauses:
@@ -747,7 +887,7 @@ class AuditHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlsplit(self.path)
-        if parsed.path not in ("/identity", "/events"):
+        if parsed.path not in ("/identity", "/events", "/tools"):
             return self.send_json(404, {"error": "not_found"})
         actor = self.authenticate()
         if actor is None:
@@ -758,6 +898,20 @@ class AuditHandler(BaseHTTPRequestHandler):
                 {"actor": actor},
                 {"X-Audit-Actor": actor},
             )
+        if parsed.path == "/tools":
+            names = parse_qs(parsed.query, keep_blank_values=True).get("name", [])
+            name = names[0].strip() if len(names) == 1 else ""
+            try:
+                tools = list_live_tools(
+                    name,
+                    getattr(self.server, "gateway_port", GATEWAY_PORT),
+                    getattr(self.server, "tools_timeout", TOOLS_TIMEOUT),
+                )
+            except QueryError:
+                return self.send_json(400, {"error": "invalid_query"})
+            except (OSError, http.client.HTTPException, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                return self.send_json(503, {"error": "tools_unavailable"})
+            return self.send_json(200, {"name": name, "tools": tools}, {"X-Audit-Actor": actor})
         try:
             self.server.store.sync()
             events = self.server.store.query(
@@ -781,7 +935,8 @@ class AuditHandler(BaseHTTPRequestHandler):
 
 def make_server(port=LISTEN_PORT, data_dir=DATA_DIR, gateway_log=GATEWAY_LOG,
                 admin_log=None, user_info_url=USER_INFO_URL,
-                auth_timeout=AUTH_TIMEOUT):
+                auth_timeout=AUTH_TIMEOUT, gateway_port=GATEWAY_PORT,
+                tools_timeout=TOOLS_TIMEOUT):
     store = AuditStore(data_dir, gateway_log, admin_log)
     store.sync()
     httpd = ThreadingHTTPServer((LISTEN_HOST, port), AuditHandler)
@@ -789,6 +944,8 @@ def make_server(port=LISTEN_PORT, data_dir=DATA_DIR, gateway_log=GATEWAY_LOG,
     httpd.store = store
     httpd.user_info_url = user_info_url
     httpd.auth_timeout = auth_timeout
+    httpd.gateway_port = gateway_port
+    httpd.tools_timeout = tools_timeout
     return httpd
 
 

@@ -398,6 +398,86 @@ class ConsoleAuditTests(unittest.TestCase):
         restarted.sync()
         self.assertEqual(len(restarted.query({})), 9)
 
+    def test_type_filter_separates_call_discovery_and_config(self):
+        self.write_json_line(self.admin_log, {
+            "kind": "config",
+            "time": "2026-12-02T10:00:00Z",
+            "actor": "admin",
+            "status": 200,
+            "request_id": "cfg-type",
+            "service": "mcp-gateway",
+            "action": "publish",
+            "outcome": "success",
+        })
+        self.write_json_line(self.gateway_log, {
+            "start_time": "2026-12-02T10:01:00Z",
+            "request_id": "11111111-1111-4111-8111-111111111111",
+            "audit_path": "/mcp-servers/asr",
+            "audit_method": "tools/call",
+            "audit_tool": "transcribe_audio",
+            "mcp_user": "employee-a",
+            "response_code": "200",
+            "audit_outcome": "success",
+        })
+        self.write_json_line(self.gateway_log, {
+            "start_time": "2026-12-02T10:02:00Z",
+            "request_id": "22222222-2222-4222-8222-222222222222",
+            "audit_path": "/mcp-servers/asr",
+            "audit_method": "tools/list",
+            "response_code": "200",
+            "audit_outcome": "success",
+        })
+        status, _headers, body = self.authenticated_request("/events?type=call")
+        self.assertEqual(status, 200)
+        calls = json.loads(body)["events"]
+        self.assertEqual([event["action"] for event in calls], ["tools/call"])
+        status, _headers, body = self.authenticated_request("/events?type=discovery")
+        self.assertEqual(status, 200)
+        discoveries = json.loads(body)["events"]
+        self.assertEqual([event["action"] for event in discoveries], ["tools/list"])
+        status, _headers, body = self.authenticated_request("/events?type=config")
+        self.assertEqual(status, 200)
+        configs = json.loads(body)["events"]
+        self.assertEqual([event["kind"] for event in configs], ["config"])
+        status, _headers, body = self.authenticated_request("/events?type=visit")
+        self.assertEqual(status, 400)
+
+    def test_tools_call_keeps_governance_actor_when_access_log_has_none(self):
+        request_id = "ad835cf8-f8e5-450c-8e9c-d0674baf01c2"
+        self.write_json_line(self.gateway_log, {
+            "start_time": "2026-12-22T12:33:18.613Z",
+            "request_id": request_id,
+            "audit_path": "/mcp-servers/asr",
+            "audit_method": "tools/call",
+            "audit_tool": "transcribe_audio",
+            "response_code": "200",
+            "audit_outcome": "success",
+        })
+        self.write_json_line(self.data_dir / "governance.jsonl", {
+            "time": "2026-12-22T12:33:24.134Z",
+            "request_id": request_id,
+            "service": "asr",
+            "method": "tools/call",
+            "tool": "transcribe_audio",
+            "user_id": "employee-a",
+            "decision": "allow",
+            "reason": "authorized",
+            "status": 200,
+            "elapsed_ms": 5520.001,
+        })
+        status, _headers, body = self.authenticated_request(
+            "/events?request_id=" + request_id
+        )
+        self.assertEqual(status, 200)
+        events = json.loads(body)["events"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["actor"], "employee-a")
+        self.assertEqual(events[0]["action"], "tools/call / authorized")
+        self.assertEqual(events[0]["tool"], "transcribe_audio")
+        status, _headers, body = self.authenticated_request("/events?actor=unknown")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["events"], [])
+
     def test_invalid_query_and_method_are_rejected(self):
         status, headers, body = self.authenticated_request("/events?limit=zero")
         self.assertEqual(status, 400)
@@ -563,6 +643,80 @@ class ConsoleAuditTests(unittest.TestCase):
         self.assertEqual(len(orphan), 1)
         self.assertEqual(orphan[0]["action"], "update")
         self.assertEqual(orphan[0]["outcome"], "unknown")
+
+    def test_parse_tools_payload_accepts_json_and_sse(self):
+        json_body = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "tools": [
+                    {"name": "transcribe_audio", "description": "Turn audio into text"},
+                    {"name": "", "description": "ignored"},
+                ]
+            },
+        }).encode()
+        self.assertEqual(
+            self.audit_server.parse_tools_payload(json_body),
+            [{"name": "transcribe_audio", "description": "Turn audio into text"}],
+        )
+        sse_body = (
+            b"event: message\n"
+            b'data: {"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"ocr_parse_document","description":"Parse"}]}}\n\n'
+        )
+        self.assertEqual(
+            self.audit_server.parse_tools_payload(sse_body),
+            [{"name": "ocr_parse_document", "description": "Parse"}],
+        )
+
+    def test_tools_require_session_and_return_backend_names(self):
+        class ToolsHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                if self.path != "/mcp-servers/asr":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                body = json.dumps({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "tools": [
+                            {"name": "transcribe_audio", "description": "Turn audio into text"}
+                        ]
+                    },
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        gateway = ThreadingHTTPServer(("127.0.0.1", 0), ToolsHandler)
+        self.start_server(gateway)
+        self.audit.gateway_port = gateway.server_address[1]
+
+        status, headers, body = self.request("/tools?name=asr")
+        self.assertEqual(status, 401)
+        self.assertEqual(json.loads(body), {"error": "unauthorized"})
+        self.assertNotIn("X-Audit-Actor", headers)
+
+        status, headers, body = self.authenticated_request("/tools?name=asr")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["X-Audit-Actor"], "synthetic-admin")
+        self.assertEqual(json.loads(body), {
+            "name": "asr",
+            "tools": [
+                {"name": "transcribe_audio", "description": "Turn audio into text"}
+            ],
+        })
+
+        status, headers, body = self.authenticated_request("/tools?name=../asr")
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body), {"error": "invalid_query"})
 
 
 if __name__ == "__main__":

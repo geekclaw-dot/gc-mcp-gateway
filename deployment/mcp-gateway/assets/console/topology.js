@@ -12,6 +12,13 @@
     },
     services: "/v1/services",
     serviceSources: "/v1/service-sources",
+    liveTools: function (name) {
+      return "/mcp-admin/tools?name=" + encodeURIComponent(name);
+    },
+    governanceServer: function (name) {
+      return "/mcp-admin/governance/servers/" + encodeURIComponent(name);
+    },
+    roles: "/mcp-admin/governance/roles",
   };
 
   /* PURE_MODEL_START */
@@ -268,6 +275,7 @@
         port: normalized.port || (registered && registered.port),
         registered: Boolean(registered),
         source: source,
+        protocol: registered && registered.protocol ? registered.protocol : "",
         endpoints:
           registered && Array.isArray(registered.endpoints)
             ? registered.endpoints
@@ -326,7 +334,7 @@
 
   function auditHref(name) {
     return (
-      "/mcp-audit.html?" + new URLSearchParams({ service: name }).toString()
+      "/audit?" + new URLSearchParams({ service: name }).toString()
     );
   }
   /* PURE_MODEL_END */
@@ -442,6 +450,132 @@
       }
       throw makeApiError(path, response.status, "contract");
     }
+  }
+
+  async function requestLiveTools(name, signal) {
+    var headers = { Accept: "application/json" };
+    try {
+      var token = window.localStorage.getItem("token");
+      if (token) {
+        headers.Authorization = token;
+      }
+    } catch (_storageError) {
+      // Cookie authentication remains available when storage is blocked.
+    }
+    var path = API.liveTools(name);
+    var response;
+    try {
+      response = await fetch(path, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: headers,
+        signal: signal,
+      });
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        throw error;
+      }
+      throw makeApiError(path, 0);
+    }
+    if (!response.ok) {
+      throw makeApiError(path, response.status);
+    }
+    var payload = await response.json();
+    if (!payload || !Array.isArray(payload.tools)) {
+      throw makeApiError(path, response.status, "contract");
+    }
+    return payload.tools
+      .map(function (tool) {
+        return tool && typeof tool.name === "string" ? tool.name : "";
+      })
+      .filter(Boolean);
+  }
+
+  async function requestGovernance(name, signal) {
+    var headers = { Accept: "application/json" };
+    try {
+      var token = window.localStorage.getItem("token");
+      if (token) {
+        headers.Authorization = token;
+      }
+    } catch (_storageError) {
+      // Cookie authentication remains available when storage is blocked.
+    }
+    var path = API.governanceServer(name);
+    var response;
+    try {
+      response = await fetch(path, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: headers,
+        signal: signal,
+      });
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        throw error;
+      }
+      throw makeApiError(path, 0);
+    }
+    if (!response.ok) {
+      throw makeApiError(path, response.status);
+    }
+    var payload = await response.json();
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw makeApiError(path, response.status, "contract");
+    }
+    return payload;
+  }
+
+  async function requestRoles(signal) {
+    var headers = { Accept: "application/json" };
+    try {
+      var token = window.localStorage.getItem("token");
+      if (token) {
+        headers.Authorization = token;
+      }
+    } catch (_storageError) {
+      // Cookie authentication remains available when storage is blocked.
+    }
+    var path = API.roles;
+    var response;
+    try {
+      response = await fetch(path, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: headers,
+        signal: signal,
+      });
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        throw error;
+      }
+      throw makeApiError(path, 0);
+    }
+    if (!response.ok) {
+      throw makeApiError(path, response.status);
+    }
+    var payload = await response.json();
+    if (!payload || !Array.isArray(payload.roles)) {
+      throw makeApiError(path, response.status, "contract");
+    }
+    return payload.roles
+      .map(function (role) {
+        if (!role || typeof role.name !== "string" || !role.name) {
+          return null;
+        }
+        return {
+          name: role.name,
+          users: Array.isArray(role.users)
+            ? role.users.filter(function (user) {
+                return typeof user === "string" && user;
+              })
+            : [],
+        };
+      })
+      .filter(Boolean);
   }
 
   function escapeHtml(value) {
@@ -580,6 +714,221 @@
     );
   }
 
+  function publishedPath(name) {
+    return "/mcp-servers/" + name;
+  }
+
+  function protectionConfigured(protection) {
+    var values = protection && typeof protection === "object" ? protection : {};
+    return Object.keys(values).some(function (key) {
+      return values[key] != null && values[key] !== "";
+    });
+  }
+
+  function toolRoleNames(toolName, governance) {
+    var roles =
+      governance &&
+      governance.tool_roles &&
+      Array.isArray(governance.tool_roles[toolName])
+        ? governance.tool_roles[toolName]
+        : [];
+    return roles.filter(function (role) {
+      return typeof role === "string" && role;
+    });
+  }
+
+  function selectedRoleNames(tools, governance) {
+    var names = [];
+    (tools || []).forEach(function (toolName) {
+      toolRoleNames(toolName, governance).forEach(function (role) {
+        if (names.indexOf(role) === -1) {
+          names.push(role);
+        }
+      });
+    });
+    return names;
+  }
+
+  function toolsAccessibleToRole(roleName, tools, governance) {
+    return (tools || []).filter(function (toolName) {
+      var roles = toolRoleNames(toolName, governance);
+      return !roles.length || roles.indexOf(roleName) !== -1;
+    });
+  }
+
+  function toolListLabel(tools) {
+    if (!tools.length) {
+      return "当前服务没有该角色可访问的工具";
+    }
+    return "可访问 " + tools.length + " 个工具：" + tools.join("、");
+  }
+
+  function credentialLabel(configured) {
+    return configured ? "已配置" : "未配置";
+  }
+
+  function roleNode(role, tools, governance) {
+    var accessible = toolsAccessibleToRole(role.name, tools, governance);
+    return (
+      '<a class="mcp-topology-node mcp-topology-node--consumer" data-connect="upstream" href="/roles" aria-label="打开角色 ' +
+      escapeHtml(role.name) +
+      '"><span class="mcp-topology-node-kicker">角色</span><strong>' +
+      escapeHtml(role.name) +
+      '</strong><span class="mcp-topology-node-tools">' +
+      escapeHtml(toolListLabel(accessible)) +
+      "</span></a>"
+    );
+  }
+
+  function unrestrictedUserNode(tools) {
+    return (
+      '<a class="mcp-topology-node mcp-topology-node--consumer" data-connect="upstream" href="/roles" aria-label="打开角色管理">' +
+      '<span class="mcp-topology-node-kicker">上游</span><strong>用户</strong>' +
+      '<span class="mcp-topology-node-foot">当前服务的工具未选择角色，不做用户授权</span>' +
+      '<span class="mcp-topology-node-tools">' +
+      escapeHtml(toolListLabel(tools || [])) +
+      "</span></a>"
+    );
+  }
+
+  function upstreamNodes(tools, governance, roles, rolesError) {
+    var selected = selectedRoleNames(tools, governance);
+    if (!selected.length) {
+      return unrestrictedUserNode(tools);
+    }
+    if (rolesError) {
+      return (
+        '<div data-connect="upstream">' +
+        emptyNode("未能读取角色清单", "请稍后重新读取，或打开角色管理查看", {
+          href: "/roles",
+          action: "打开角色管理 →",
+        }) +
+        "</div>"
+      );
+    }
+    var roleMap = {};
+    (roles || []).forEach(function (role) {
+      roleMap[role.name] = role;
+    });
+    return selected
+      .map(function (name) {
+        return roleNode(roleMap[name] || { name: name, users: [] }, tools, governance);
+      })
+      .join("");
+  }
+
+  function hostNode(name) {
+    return (
+      '<div class="mcp-topology-node mcp-topology-node--host is-placeholder" data-connect="host">' +
+      '<span class="mcp-topology-node-kicker">占位</span><strong>mcp host</strong>' +
+      '<span class="mcp-topology-node-foot">调用 ' +
+      escapeHtml(publishedPath(name)) +
+      "</span></div>"
+    );
+  }
+
+  function gatewayConfigRow(label, value) {
+    return (
+      "<div><dt>" +
+      escapeHtml(label) +
+      "</dt><dd>" +
+      escapeHtml(value) +
+      "</dd></div>"
+    );
+  }
+
+  function domainLabel(domains) {
+    if (!Array.isArray(domains) || !domains.length) {
+      return "全部域名";
+    }
+    return domains
+      .map(function (item) {
+        return typeof item === "string" ? item : item && item.name;
+      })
+      .filter(Boolean)
+      .join("、") || "全部域名";
+  }
+
+  function backendKindLabel(type) {
+    if (type === "DIRECT_ROUTE") {
+      return "MCP 服务";
+    }
+    if (type === "OPEN_API") {
+      return "OpenAPI";
+    }
+    if (type === "DATABASE") {
+      return "数据库";
+    }
+    return TYPE_LABELS[type] || displayValue(type, "后端服务");
+  }
+
+  function gatewayCard(server, model, context) {
+    var name = displayValue(server.name, "未命名 MCP 服务");
+    var type = TYPE_LABELS[server.type] || displayValue(server.type, "MCP");
+    var governance = context.governance;
+    var route = server.directRouteConfig || {};
+    var related = (model.backends || [])
+      .map(function (backend) {
+        return backend.name;
+      })
+      .filter(Boolean);
+    var rows =
+      gatewayConfigRow("服务类型", type) +
+      gatewayConfigRow("发布路径", publishedPath(name)) +
+      gatewayConfigRow("关联服务", related.length ? related.join("、") : "未关联") +
+      gatewayConfigRow("域名", domainLabel(server.domains));
+    if (server.type === "DIRECT_ROUTE") {
+      rows +=
+        gatewayConfigRow("后端路径", displayValue(route.path, "/mcp")) +
+        gatewayConfigRow(
+          "传输协议",
+          displayValue(route.transportType, "streamable")
+        );
+    }
+    rows += gatewayConfigRow(
+      "入口发现凭据",
+      governance
+        ? credentialLabel(governance.entry_credential_configured)
+        : "暂未读取"
+    );
+    if (server.type === "DIRECT_ROUTE") {
+      rows += gatewayConfigRow(
+        "后端发现凭据",
+        governance
+          ? credentialLabel(governance.backend_credential_configured)
+          : "暂未读取"
+      );
+    }
+    rows += gatewayConfigRow(
+      "熔断策略",
+      governance
+        ? protectionConfigured(governance.protection)
+          ? "已配置"
+          : "未额外限制"
+        : "暂未读取"
+    );
+    return (
+      '<article class="mcp-topology-service-card mcp-topology-gateway-card" data-connect="gateway">' +
+      '<div class="mcp-topology-service-card-top"><span class="mcp-topology-type">' +
+      escapeHtml(type) +
+      "</span></div>" +
+      "<h3>" +
+      escapeHtml(name) +
+      "</h3><p>" +
+      escapeHtml(displayValue(server.description, "暂无描述")) +
+      '</p><dl class="mcp-topology-config-list">' +
+      rows +
+      '</dl><div class="mcp-topology-service-actions">' +
+      '<a class="mcp-topology-node-action" href="' +
+      escapeHtml(detailHref(name)) +
+      '">MCP 配置</a>' +
+      '<a class="mcp-topology-node-action mcp-topology-node-action--quiet" href="' +
+      escapeHtml(toolDetailHref(name)) +
+      '">工具配置</a>' +
+      "</div></article>"
+    );
+  }
+
   function backendNode(backend, context) {
     var detail;
     if (backend.registered) {
@@ -590,6 +939,9 @@
       detail = "后端清单读取失败，关系仍来自当前 MCP 配置";
     } else {
       detail = "当前服务列表中未找到同名后端";
+    }
+    if (backend.protocol) {
+      detail = backend.protocol + " · " + detail;
     }
     if (backend.port) {
       detail += " · 端口 " + backend.port;
@@ -614,11 +966,12 @@
     return (
       '<a class="mcp-topology-node mcp-topology-node--backend' +
       (backend.registered ? "" : " is-unresolved") +
-      '" data-connect-source="service" href="' +
+      '" data-connect="backend" href="' +
       escapeHtml(backendHref(backend)) +
-      '" aria-label="打开后端来源 ' +
+      '" aria-label="打开服务列表中的 ' +
       escapeHtml(backend.name) +
-      '"><span class="mcp-topology-node-kicker">后端服务' +
+      '"><span class="mcp-topology-node-kicker">后端服务 · ' +
+      escapeHtml(backendKindLabel(context.serverType)) +
       (backend.registered ? "" : " · 未确认") +
       sourceLabel +
       "</span><strong>" +
@@ -631,13 +984,13 @@
 
   function toolNode(toolName, serviceName) {
     return (
-      '<a class="mcp-topology-node mcp-topology-node--tool" data-connect-source="service" href="' +
+      '<a class="mcp-topology-node mcp-topology-node--tool" data-connect="tool" href="' +
       escapeHtml(toolDetailHref(serviceName)) +
       '" aria-label="编辑 MCP 工具 ' +
       escapeHtml(toolName) +
       '"><span class="mcp-topology-node-kicker">工具</span><strong>' +
       escapeHtml(toolName) +
-      '</strong><span class="mcp-topology-node-foot">打开工具配置</span></a>'
+      '</strong><span class="mcp-topology-node-foot">打开工具页</span></a>'
     );
   }
 
@@ -657,68 +1010,61 @@
         return serviceTabMarkup(item, name);
       })
       .join("");
-    var consumers = model.consumers
-      .map(function (consumerName) {
-        return consumerNode(consumerName);
-      })
-      .join("");
-    if (!consumers) {
-      consumers = emptyNode(
-        context.consumerError
-          ? "消费者关系不可用"
-          : server.consumerAuthInfo && server.consumerAuthInfo.enable === false
-            ? "未开启消费者认证"
-            : "尚未授权消费者",
-        context.consumerError
-          ? errorMessage(context.consumerError)
-          : "可在服务详情的消费者认证页签中配置",
-        {
-          modifier: "mcp-topology-empty-node--warning",
-          href: "/consumer?create=1",
-          action: "创建消费者 →",
-        }
-      );
-    }
-
     var tools = model.tools
       .map(function (toolName) {
         return toolNode(toolName, name);
       })
       .join("");
     if (!tools) {
-      tools = emptyNode(
-        "当前配置中未解析到工具",
-        "服务类型为 " + type + "，可打开工具配置检查",
-        {
-          href: toolDetailHref(name),
-          action: "打开工具配置 →",
-        }
-      );
+      tools =
+        '<div data-connect="tool">' +
+        emptyNode(
+          context.toolsError ? "未能读取后端工具" : "当前服务没有返回工具",
+          context.toolsError
+            ? "直连服务的工具来自后端，请稍后重新读取"
+            : "服务类型为 " + type + "，可打开工具页查看",
+          {
+            href: toolDetailHref(name),
+            action: "打开工具页 →",
+          }
+        ) +
+        "</div>";
     }
 
     var backends = model.backends
       .map(function (backend) {
-        return backendNode(backend, context);
+        return backendNode(backend, {
+          servicesError: context.servicesError,
+          serviceSourcesError: context.serviceSourcesError,
+          serverType: server.type,
+        });
       })
       .join("");
     if (!backends) {
-      backends = emptyNode(
-        "未关联后端",
-        "当前 MCP 服务没有再关联上游服务",
-        {
+      backends =
+        '<div data-connect="backend">' +
+        emptyNode("未关联后端服务", "当前发布服务没有关联服务列表中的后端", {
           modifier: "mcp-topology-empty-node--warning",
           href: "/service-source?create=1",
           action: "创建服务来源 →",
-        }
-      );
+        }) +
+        "</div>";
     }
 
     var notices = [];
+    if (context.toolsError) {
+      notices.push("后端工具读取失败：" + errorMessage(context.toolsError));
+    }
+    if (context.governanceError) {
+      notices.push(
+        "网关配置读取失败：" + errorMessage(context.governanceError)
+      );
+    }
+    if (context.rolesError) {
+      notices.push("角色清单读取失败：" + errorMessage(context.rolesError));
+    }
     if (context.servicesError) {
       notices.push("后端清单读取失败：" + errorMessage(context.servicesError));
-    }
-    if (context.consumerError) {
-      notices.push("消费者授权读取失败：" + errorMessage(context.consumerError));
     }
     if (context.serviceSourcesError) {
       notices.push("服务来源读取失败：" + errorMessage(context.serviceSourcesError));
@@ -734,15 +1080,13 @@
       : "";
 
     var relationshipSummary =
-      "服务 " +
+      "上游用户经 mcp host 调用 mcp-gateway 上的 " +
       name +
-      " 关联 " +
-      model.consumers.length +
-      " 个消费者、" +
-      model.tools.length +
-      " 个工具和 " +
+      " 配置，转到 " +
       model.backends.length +
-      " 个后端。";
+      " 个后端服务，并提供 " +
+      model.tools.length +
+      " 个工具。";
 
     root.setAttribute("aria-busy", "false");
     root.innerHTML =
@@ -767,13 +1111,11 @@
       escapeHtml(
         notices.length
           ? "已读取可访问部分，部分关系需要重试。"
-          : "配置已同步 · " +
-              model.consumers.length +
-              " 个消费者 · " +
-              model.tools.length +
-              " 个工具 · " +
+          : "配置已同步 · 上游用户 → mcp host → mcp-gateway → " +
               model.backends.length +
-              " 个后端"
+              " 个后端服务 · " +
+              model.tools.length +
+              " 个工具"
       ) +
       "</div>" +
       noticeMarkup +
@@ -781,44 +1123,35 @@
       escapeHtml(name) +
       ' 配置关系">' +
       '<svg class="mcp-topology-connectors" aria-hidden="true"></svg>' +
-      '<section class="mcp-topology-tier mcp-topology-tier--consumers" aria-labelledby="topology-consumers-title">' +
-      '<div class="mcp-topology-tier-heading"><h2 id="topology-consumers-title">消费者</h2></div>' +
+      '<section class="mcp-topology-tier mcp-topology-tier--upstream" aria-labelledby="topology-upstream-title">' +
+      '<div class="mcp-topology-tier-heading"><h2 id="topology-upstream-title">上游（用户）</h2></div>' +
       '<div class="mcp-topology-node-stack">' +
-      consumers +
+      upstreamNodes(
+        model.tools,
+        context.governance,
+        context.roles,
+        context.rolesError
+      ) +
       "</div></section>" +
-      '<section class="mcp-topology-tier mcp-topology-tier--service" aria-labelledby="topology-service-title">' +
-      '<div class="mcp-topology-tier-heading"><h2 id="topology-service-title">MCP 服务</h2></div>' +
-      '<article class="mcp-topology-service-card" data-connect-target="source">' +
-      '<div class="mcp-topology-service-card-top"><span class="mcp-topology-type">' +
-      escapeHtml(type) +
-      '</span><span class="mcp-topology-auth">' +
-      (server.consumerAuthInfo && server.consumerAuthInfo.enable
-        ? "Key Auth"
-        : "认证未启用") +
-      "</span></div>" +
-      "<h3>" +
-      escapeHtml(name) +
-      "</h3><p>" +
-      escapeHtml(displayValue(server.description, "暂无描述")) +
-      '</p><div class="mcp-topology-service-actions">' +
-      '<a class="mcp-topology-node-action" href="' +
-      escapeHtml(detailHref(name, "edit", "config")) +
-      '">编辑服务</a>' +
-      '<a class="mcp-topology-node-action mcp-topology-node-action--quiet" href="' +
-      escapeHtml(detailHref(name)) +
-      '">查看详情</a>' +
-      "</div></article></section>" +
-      '<section class="mcp-topology-tier mcp-topology-tier--outputs" aria-label="服务关联配置">' +
-      '<section class="mcp-topology-output-group" aria-labelledby="topology-tools-title">' +
-      '<div class="mcp-topology-tier-heading"><h2 id="topology-tools-title">工具</h2></div>' +
+      '<section class="mcp-topology-tier mcp-topology-tier--host" aria-labelledby="topology-host-title">' +
+      '<div class="mcp-topology-tier-heading"><h2 id="topology-host-title">mcp host</h2></div>' +
+      '<div class="mcp-topology-node-stack">' +
+      hostNode(name) +
+      "</div></section>" +
+      '<section class="mcp-topology-tier mcp-topology-tier--gateway" aria-labelledby="topology-gateway-title">' +
+      '<div class="mcp-topology-tier-heading"><h2 id="topology-gateway-title">mcp-gateway</h2></div>' +
+      gatewayCard(server, model, context) +
+      "</section>" +
+      '<section class="mcp-topology-tier mcp-topology-tier--backends" aria-labelledby="topology-backends-title">' +
+      '<div class="mcp-topology-tier-heading"><h2 id="topology-backends-title">后端服务（服务列表）</h2></div>' +
+      '<div class="mcp-topology-node-stack">' +
+      backends +
+      "</div></section>" +
+      '<section class="mcp-topology-tier mcp-topology-tier--tools" aria-labelledby="topology-tools-title">' +
+      '<div class="mcp-topology-tier-heading"><h2 id="topology-tools-title">工具清单</h2></div>' +
       '<div class="mcp-topology-node-stack">' +
       tools +
       "</div></section>" +
-      '<section class="mcp-topology-output-group" aria-labelledby="topology-backends-title">' +
-      '<div class="mcp-topology-tier-heading"><h2 id="topology-backends-title">后端服务</h2></div>' +
-      '<div class="mcp-topology-node-stack">' +
-      backends +
-      "</div></section></section>" +
       "</div>" +
       '<p class="mcp-topology-sr-only">' +
       escapeHtml(relationshipSummary) +
@@ -905,74 +1238,55 @@
     while (svg.firstChild) {
       svg.removeChild(svg.firstChild);
     }
-    var service = canvas.querySelector('[data-connect-target="source"]');
-    if (!service) {
-      return;
+    function nodes(kind) {
+      return Array.prototype.slice.call(
+        canvas.querySelectorAll('[data-connect="' + kind + '"]')
+      );
     }
-    var serviceBox = service.getBoundingClientRect();
-    var targets = Array.prototype.slice.call(
-      canvas.querySelectorAll(
-        '[data-connect-target="service"], [data-connect-source="service"]'
-      )
-    );
-    targets.forEach(function (target) {
-      var targetBox = target.getBoundingClientRect();
-      var fromLeft = targetBox.left > serviceBox.right;
-      var fromTop = targetBox.top > serviceBox.bottom;
+
+    function connect(fromEl, toEl) {
+      if (!fromEl || !toEl) {
+        return;
+      }
+      var fromBox = fromEl.getBoundingClientRect();
+      var toBox = toEl.getBoundingClientRect();
+      var unresolved =
+        fromEl.classList.contains("is-unresolved") ||
+        toEl.classList.contains("is-unresolved") ||
+        Boolean(fromEl.querySelector(".is-unresolved")) ||
+        Boolean(toEl.querySelector(".is-unresolved"));
       var x1;
       var y1;
       var x2;
       var y2;
       var path;
-      if (fromLeft) {
-        x1 = serviceBox.right - box.left;
-        y1 = serviceBox.top + serviceBox.height / 2 - box.top;
-        x2 = targetBox.left - box.left;
-        y2 = targetBox.top + targetBox.height / 2 - box.top;
+      if (toBox.left >= fromBox.right - 8) {
+        x1 = fromBox.right - box.left;
+        y1 = fromBox.top + fromBox.height / 2 - box.top;
+        x2 = toBox.left - box.left;
+        y2 = toBox.top + toBox.height / 2 - box.top;
         path =
           "M " +
           x1 +
           " " +
           y1 +
           " C " +
-          (x1 + 42) +
+          (x1 + 28) +
           " " +
           y1 +
           ", " +
-          (x2 - 42) +
+          (x2 - 28) +
           " " +
           y2 +
           ", " +
           x2 +
           " " +
           y2;
-      } else if (targetBox.right < serviceBox.left) {
-        x1 = targetBox.right - box.left;
-        y1 = targetBox.top + targetBox.height / 2 - box.top;
-        x2 = serviceBox.left - box.left;
-        y2 = serviceBox.top + serviceBox.height / 2 - box.top;
-        path =
-          "M " +
-          x1 +
-          " " +
-          y1 +
-          " C " +
-          (x1 + 36) +
-          " " +
-          y1 +
-          ", " +
-          (x2 - 36) +
-          " " +
-          y2 +
-          ", " +
-          x2 +
-          " " +
-          y2;
-      } else if (fromTop) {
-        x1 = serviceBox.left + serviceBox.width / 2 - box.left;
-        y1 = serviceBox.bottom - box.top;
-        x2 = targetBox.left + targetBox.width / 2 - box.left;
-        y2 = targetBox.top - box.top;
+      } else if (toBox.top >= fromBox.bottom - 8) {
+        x1 = fromBox.left + fromBox.width / 2 - box.left;
+        y1 = fromBox.bottom - box.top;
+        x2 = toBox.left + toBox.width / 2 - box.left;
+        y2 = toBox.top - box.top;
         path =
           "M " +
           x1 +
@@ -981,11 +1295,11 @@
           " C " +
           x1 +
           " " +
-          (y1 + 34) +
+          (y1 + 24) +
           ", " +
           x2 +
           " " +
-          (y2 - 34) +
+          (y2 - 24) +
           ", " +
           x2 +
           " " +
@@ -997,8 +1311,7 @@
       line.setAttribute("d", path);
       line.setAttribute(
         "class",
-        "mcp-topology-connector" +
-          (target.classList.contains("is-unresolved") ? " is-unresolved" : "")
+        "mcp-topology-connector" + (unresolved ? " is-unresolved" : "")
       );
       svg.appendChild(line);
       var dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
@@ -1007,11 +1320,34 @@
       dot.setAttribute("r", "3");
       dot.setAttribute(
         "class",
-        "mcp-topology-connector-dot" +
-          (target.classList.contains("is-unresolved") ? " is-unresolved" : "")
+        "mcp-topology-connector-dot" + (unresolved ? " is-unresolved" : "")
       );
       svg.appendChild(dot);
+    }
+
+    var upstreams = nodes("upstream");
+    var hosts = nodes("host");
+    var gateways = nodes("gateway");
+    var backends = nodes("backend");
+    var tools = nodes("tool");
+    var host = hosts[0];
+    var gateway = gateways[0];
+    upstreams.forEach(function (upstream) {
+      connect(upstream, host);
     });
+    connect(host, gateway);
+    if (backends.length) {
+      backends.forEach(function (backend) {
+        connect(gateway, backend);
+        tools.forEach(function (tool) {
+          connect(backend, tool);
+        });
+      });
+    } else {
+      tools.forEach(function (tool) {
+        connect(gateway, tool);
+      });
+    }
   }
 
   function currentSelectedName() {
@@ -1097,11 +1433,9 @@
     renderLoadingForService(name);
     var detailResults = await Promise.allSettled([
       requestJson(API.serverDetail(name), controller.signal, "resource"),
-      requestJson(
-        API.authorizedConsumers(name),
-        controller.signal,
-        "paginated"
-      ),
+      requestLiveTools(name, controller.signal),
+      requestGovernance(name, controller.signal),
+      requestRoles(controller.signal),
     ]);
     if (generation !== state.loadGeneration || controller.signal.aborted) {
       return;
@@ -1115,21 +1449,43 @@
       renderTopologyError(makeApiError(API.serverDetail(name), 404), name);
       return;
     }
-    var authorized =
-      detailResults[1].status === "fulfilled"
-        ? detailResults[1].value
-        : [];
     var model = buildTopologyModel(
       detail,
       state.services,
-      authorized,
+      [],
       state.serviceSources
     );
+    var governance =
+      detailResults[2].status === "fulfilled" ? detailResults[2].value : null;
+    if (!model.tools.length && detailResults[1].status === "fulfilled") {
+      model.tools = detailResults[1].value;
+    }
+    if (
+      !model.tools.length &&
+      governance &&
+      Array.isArray(governance.tools)
+    ) {
+      model.tools = governance.tools
+        .map(function (tool) {
+          return tool && typeof tool.name === "string"
+            ? tool.name
+            : typeof tool === "string"
+              ? tool
+              : "";
+        })
+        .filter(Boolean);
+    }
     renderTopology(detail, model, {
       servicesError: state.servicesError,
       serviceSourcesError: state.serviceSourcesError,
-      consumerError:
-        detailResults[1].status === "rejected"
+      governance: governance,
+      governanceError:
+        detailResults[2].status === "rejected" ? detailResults[2].reason : null,
+      roles: detailResults[3].status === "fulfilled" ? detailResults[3].value : [],
+      rolesError:
+        detailResults[3].status === "rejected" ? detailResults[3].reason : null,
+      toolsError:
+        !model.tools.length && detailResults[1].status === "rejected"
           ? detailResults[1].reason
           : null,
     });
@@ -1199,8 +1555,7 @@
       '<div role="status"><strong>暂无 MCP 服务</strong></div>' +
       '<div class="mcp-topology-create-grid">' +
       '<a class="mcp-topology-create-card" href="/service-source?create=1"><strong>创建服务来源</strong><small>登记后端来源</small></a>' +
-      '<a class="mcp-topology-create-card" href="/consumer?create=1"><strong>创建消费者</strong><small>配置访问授权</small></a>' +
-      '<a class="mcp-topology-create-card" href="/mcp/list?create=1"><strong>创建 MCP 服务</strong><small>选择来源和消费者</small></a>' +
+      '<a class="mcp-topology-create-card" href="/mcp/list?create=1"><strong>创建 MCP 服务</strong><small>选择来源并发布入口</small></a>' +
       '<a class="mcp-topology-create-card" href="/mcp/list?create=1"><strong>创建服务后配置工具</strong><small>工具依附 MCP 服务</small></a>' +
       "</div></div></section>";
     var refresh = root.querySelector("[data-topology-refresh]");
@@ -1228,10 +1583,23 @@
     return Boolean(document.getElementById("topology"));
   }
 
+  var topologyBound = false;
+  var topologyRoot = null;
+
   function initializeTopologyPage() {
     if (!isTopologyPage()) {
       return;
     }
+    var root = document.getElementById("topology");
+    if (topologyBound && topologyRoot === root) {
+      return;
+    }
+    topologyRoot = root;
+    if (topologyBound) {
+      refreshTopology();
+      return;
+    }
+    topologyBound = true;
     window.addEventListener("resize", drawConnectors);
     window.addEventListener("pageshow", function (event) {
       if (isTopologyPage() && (event.persisted || !state.lastRefreshAt)) {
@@ -1390,8 +1758,8 @@
     }
     var tabLabels = {
       config: ["基本信息", "Basic Information"],
-      tools: ["工具", "Tools"],
-      auth: ["消费者认证", "Consumer Authentication"],
+      tools: ["工具权限", "工具", "Tools"],
+      auth: ["工具权限", "工具", "Tools"],
     };
     var tabKey =
       query.get("tab") || (drawer === "tools" ? "tools" : "config");
@@ -1437,11 +1805,168 @@
       button.click();
       return;
     }
+    if (drawer === "tools") {
+      return;
+    }
     showRouteHint(
-      drawer === "tools"
-        ? "已打开服务详情，但未能自动打开工具编辑器。请确认工具配置已加载。"
-        : "已打开服务详情，但未能自动打开编辑抽屉。请确认当前账号有编辑权限。"
+      "已打开服务详情，但未能自动打开编辑抽屉。请确认当前账号有编辑权限。"
     );
+  }
+
+  var liveToolsState = {
+    name: "",
+    tools: [],
+    observer: null,
+  };
+
+  function toolCard() {
+    return Array.prototype.slice
+      .call(document.querySelectorAll(".ant-card"))
+      .find(function (card) {
+        return (
+          /工具\s*\(\d+\)/.test(card.textContent || "") ||
+          card.querySelector(".mcp-live-tools")
+        );
+      });
+  }
+
+  function renderDirectRouteTools(card, tools) {
+    if (!document.querySelector('link[data-mcp-live-tools-css]')) {
+      var link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = "/css/mcp-admin.css?v=limit-input";
+      link.dataset.mcpLiveToolsCss = "1";
+      document.head.appendChild(link);
+    }
+    var body = card.querySelector(".ant-card-body") || card;
+    var title = card.querySelector(".ant-card-head-title");
+    if (title) {
+      title.textContent = (title.textContent || "").replace(
+        /工具\s*\(\d+\)/,
+        "工具 (" + tools.length + ")"
+      );
+    }
+    var rows = tools
+      .map(function (tool) {
+        return (
+          "<tr data-tool=\"" +
+          escapeHtml(tool.name) +
+          "\"><td>" +
+          escapeHtml(tool.name) +
+          "</td><td>" +
+          escapeHtml(tool.description || "—") +
+          "</td><td class=\"mcp-tool-roles\" data-tool-roles=\"" +
+          escapeHtml(tool.name) +
+          "\">读取中…</td></tr>"
+        );
+      })
+      .join("");
+    body.innerHTML =
+      '<div class="mcp-live-tools">' +
+      "<p>这些工具由后端 MCP 服务提供。可在列表中为每个工具配置可调用角色。</p>" +
+      '<div class="table-scroll"><table><thead><tr><th>工具</th><th>说明</th><th>角色</th></tr></thead><tbody>' +
+      rows +
+      "</tbody></table></div></div>";
+    card.dataset.mcpLiveTools = "1";
+  }
+
+  function keepDirectRouteToolsVisible() {
+    if (window.location.pathname !== "/mcp/detail") {
+      return;
+    }
+    var name = new URLSearchParams(window.location.search).get("name");
+    if (!name || name !== liveToolsState.name || !liveToolsState.tools.length) {
+      return;
+    }
+    var card = toolCard();
+    if (!card) {
+      return;
+    }
+    if (card.querySelector(".mcp-live-tools") && card.dataset.mcpLiveTools === "1") {
+      return;
+    }
+    renderDirectRouteTools(card, liveToolsState.tools);
+  }
+
+  function watchDirectRouteTools() {
+    if (liveToolsState.observer) {
+      return;
+    }
+    liveToolsState.observer = new MutationObserver(keepDirectRouteToolsVisible);
+    liveToolsState.observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+  }
+
+  async function showDirectRouteTools() {
+    if (window.location.pathname !== "/mcp/detail") {
+      return;
+    }
+    var name = new URLSearchParams(window.location.search).get("name");
+    if (!name) {
+      return;
+    }
+    if (name === liveToolsState.name && liveToolsState.tools.length) {
+      keepDirectRouteToolsVisible();
+      return;
+    }
+    var tab = await waitFor(
+      function () {
+        return findClickableByText(
+          ["工具权限", "工具", "Tools"],
+          document.querySelector("main") || document,
+          false,
+          true
+        );
+      },
+      7000
+    );
+    if (tab) {
+      tab.click();
+    }
+    var card = await waitFor(toolCard, 7000);
+    if (!card) {
+      return;
+    }
+    if (!card.querySelector(".ant-empty") && !card.querySelector(".mcp-live-tools")) {
+      return;
+    }
+    try {
+      var detail = await requestJson(API.serverDetail(name), undefined, "resource");
+      if (!detail || detail.type !== "DIRECT_ROUTE") {
+        return;
+      }
+      var headers = { Accept: "application/json" };
+      try {
+        var token = window.localStorage.getItem("token");
+        if (token) {
+          headers.Authorization = token;
+        }
+      } catch (_storageError) {
+        // Cookie authentication remains available when storage is blocked.
+      }
+      var response = await fetch(API.liveTools(name), {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: headers,
+      });
+      if (!response.ok) {
+        throw makeApiError(API.liveTools(name), response.status);
+      }
+      var payload = await response.json();
+      var tools = payload && Array.isArray(payload.tools) ? payload.tools : [];
+      if (!tools.length || !toolCard()) {
+        return;
+      }
+      liveToolsState.name = name;
+      liveToolsState.tools = tools;
+      renderDirectRouteTools(toolCard(), tools);
+      watchDirectRouteTools();
+    } catch (_error) {
+      showRouteHint("已打开工具页，但未能读取后端工具列表。");
+    }
   }
 
   function findTableRowByName(name, nameCellIndex) {
@@ -1563,6 +2088,7 @@
     }
     var path = window.location.pathname;
     if (path === "/mcp/detail") {
+      showDirectRouteTools();
       openMCPDrawerFromQuery();
     } else if (path === "/mcp/list") {
       openCreateFromQuery(["创建MCP服务", "Create MCP Server"]);
@@ -1615,6 +2141,46 @@
     initializeTopologyPage();
     initializeRouteIntegration();
   }
+
+  var lastDetailRoute = "";
+
+  function onRouteChange() {
+    if (window.location.pathname !== "/mcp/detail") {
+      lastDetailRoute = "";
+      return;
+    }
+    var route = window.location.pathname + window.location.search;
+    if (route === lastDetailRoute) {
+      keepDirectRouteToolsVisible();
+      return;
+    }
+    lastDetailRoute = route;
+    initializeRouteIntegration();
+  }
+
+  window.mcpRefreshLiveTools = async function (name) {
+    var card = toolCard();
+    if (card) {
+      card.dataset.mcpLiveTools = "";
+    }
+    liveToolsState.name = "";
+    liveToolsState.tools = [];
+    if (name) {
+      liveToolsState.name = "";
+    }
+    await showDirectRouteTools();
+  };
+
+  window.mcpMountTopology = initializeTopologyPage;
+  window.addEventListener("popstate", onRouteChange);
+  ["pushState", "replaceState"].forEach(function (method) {
+    var original = window.history[method];
+    window.history[method] = function () {
+      var result = original.apply(this, arguments);
+      onRouteChange();
+      return result;
+    };
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", start, { once: true });

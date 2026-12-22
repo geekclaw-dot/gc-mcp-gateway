@@ -1,1 +1,75 @@
-*{box-sizing:border-box}body{margin:0;color:#192e48;background:#f5f7fa;font:15px/1.5 system-ui,sans-serif}nav{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:14px 4vw;background:#fff;border-bottom:1px solid #d6dfe9}nav strong{color:#194779;margin-inline-end:auto;font-size:19px}a{color:#215d95}main{max-width:1600px;margin:24px auto;padding:0 3vw}h1{font-size:25px}form{display:flex;align-items:end;gap:12px;flex-wrap:wrap;background:white;padding:18px;border:1px solid #d6dfe9}label{display:grid;gap:4px;font-size:14px}input,select,button{font:inherit;border:1px solid #a8b5c3;border-radius:4px;padding:6px 9px;max-width:100%}button{background:#205a90;color:white;cursor:pointer}.table-scroll{overflow:auto}table{border-collapse:collapse;width:100%;background:#fff}td,th{border-bottom:1px solid #d6dfe9;padding:9px;text-align:left;white-space:nowrap}th{background:#eaf0f6}#status{min-height:1.5em}
+.mcp-audit-page{color:#192e48;font:14px/1.5 system-ui,sans-serif}.mcp-audit-page form{display:grid;gap:12px;background:#fff;padding:18px;border:1px solid #d6dfe9;margin-bottom:16px}.mcp-audit-page .mcp-audit-filters,.mcp-audit-page .mcp-audit-range{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.mcp-audit-page label{display:grid;gap:4px;font-size:14px}.mcp-audit-page input,.mcp-audit-page select,.mcp-audit-page button{font:inherit;border:1px solid #a8b5c3;border-radius:4px;padding:6px 9px;max-width:100%}.mcp-audit-page button{background:#205a90;color:#fff;cursor:pointer}.mcp-audit-page .table-scroll{overflow:auto}.mcp-audit-page table{border-collapse:collapse;width:100%;background:#fff}.mcp-audit-page td,.mcp-audit-page th{border-bottom:1px solid #d6dfe9;padding:9px;text-align:left;white-space:nowrap}.mcp-audit-page th{background:#eaf0f6}.mcp-audit-page #status{min-height:1.5em}.mcp-live-tools{color:#192e48}.mcp-live-tools p{margin:0 0 12px;color:#526579}.mcp-live-tools .table-scroll{overflow:visible}.mcp-live-tools table{border-collapse:collapse;width:100%;table-layout:fixed}.mcp-live-tools td,.mcp-live-tools th{border-bottom:1px solid #d6dfe9;padding:9px;text-align:left;vertical-align:top;white-space:normal;word-break:break-word}.mcp-live-tools th{background:#eaf0f6}.mcp-live-tools td:first-child{font-weight:600;width:28%;white-space:nowrap}
+.mcp-live-tools .mcp-tool-roles,.mcp-live-tools th:last-child{width:280px;overflow:visible}
+.mcp-role-select{position:relative;min-width:220px}
+.mcp-role-select-trigger{display:flex;flex-wrap:wrap;gap:4px;align-items:center;width:100%;min-height:32px;background:#fff;color:#192e48;border:1px solid #a8b5c3;border-radius:4px;padding:4px 8px;text-align:left;cursor:pointer}
+.mcp-role-select-placeholder{color:#8a97a6}
+.mcp-role-select-tag{background:#eaf0f6;border-radius:3px;padding:1px 6px}
+.mcp-role-select-menu{position:absolute;z-index:8;top:calc(100% + 4px);left:0;right:0;background:#fff;border:1px solid #d6dfe9;box-shadow:0 6px 16px rgba(15,35,60,.12);padding:8px}
+.mcp-role-select-menu[hidden]{display:none}
+.mcp-role-select-search{width:100%;margin-bottom:8px}
+.mcp-role-select-list{max-height:180px;overflow:auto;display:grid;gap:4px}
+.mcp-role-select-option{display:flex;align-items:center;gap:6px;padding:4px 2px;cursor:pointer}
+.mcp-live-tools [data-save-roles]{margin-top:12px;font:inherit;border:1px solid #a8b5c3;border-radius:4px;padding:6px 9px;background:#205a90;color:#fff;cursor:pointer}
+.mcp-gov-form.mcp-discovery-form{margin:0 0 16px;max-width:none;width:100%;box-sizing:border-box}
+.mcp-discovery-fields{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.mcp-discovery-field{display:grid;gap:8px;min-width:0}
+.mcp-discovery-field p{margin:0;color:#526579}
+.mcp-discovery-form input[type=password]{width:100%;box-sizing:border-box}
+.mcp-discovery-actions{display:flex;gap:8px;flex-wrap:wrap}
+.mcp-discovery-form [data-discovery-status]{min-height:1.5em;margin:0;color:#526579}
+.mcp-create-discovery{margin-top:16px;padding-bottom:28px;display:grid;gap:12px}
+.mcp-create-discovery p{margin:0;color:#526579}
+.mcp-create-discovery label{display:grid;gap:6px}
+.mcp-create-discovery input[type=password]{width:100%;box-sizing:border-box;font:inherit;border:1px solid #a8b5c3;border-radius:4px;padding:6px 9px}
+.mcp-create-discovery [data-backend-field][hidden]{display:none}
+.mcp-live-tools [data-role-status],.mcp-live-tools [data-limit-status]{min-height:1.5em;color:#526579}
+.mcp-live-tools input{width:100%;box-sizing:border-box}
+.mcp-gov-form.mcp-limit-defaults{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:none;width:100%;box-sizing:border-box}
+.mcp-limit-defaults p{grid-column:1 / -1;margin:0;color:#526579}
+.mcp-limit-table{border-collapse:collapse;width:100%;background:#fff;margin:12px 0}
+.mcp-limit-table td,.mcp-limit-table th{border-bottom:1px solid #d6dfe9;padding:9px;text-align:left;vertical-align:top}
+.mcp-limit-table th{background:#eaf0f6;white-space:nowrap}
+.mcp-limit-table td:first-child{font-weight:600;white-space:nowrap}
+.mcp-limit-table input{width:100%;box-sizing:border-box;font:inherit;border:1px solid #a8b5c3;border-radius:4px;padding:6px 9px;background:#fff;color:#192e48}
+.mcp-gov-panel [data-limit-status]{min-height:1.5em;color:#526579}
+.mcp-gov-hint{display:block;margin-top:4px;color:#8a97a6;font-size:12px}
+.ant-form-item:has(label[title="认证"]),
+.ant-form-item:has(label[title="认证方式"]),
+.ant-form-item:has(label[title="允许访问的消费者"]),
+.ant-form-item:has(label[title="消费者认证"]),
+.ant-form-item:has(label[title="请求认证"]){display:none!important}
+.mcp-gov-panel{padding:16px 0 0}
+.mcp-gov-page,.mcp-gov-panel{color:#192e48;font:14px/1.5 system-ui,sans-serif}
+.mcp-gov-page form,.mcp-gov-form{display:grid;gap:12px;background:#fff;padding:18px;border:1px solid #d6dfe9;margin-bottom:16px;max-width:720px}
+.mcp-gov-page label,.mcp-gov-form label,.mcp-gov-card label,.mcp-gov-drawer label{display:grid;gap:4px}
+.mcp-gov-page input,.mcp-gov-page textarea,.mcp-gov-page button,.mcp-gov-form input,.mcp-gov-form select,.mcp-gov-form button,.mcp-gov-card textarea,.mcp-gov-card button,.mcp-gov-panel input,.mcp-gov-panel select,.mcp-gov-panel button,.mcp-gov-drawer input,.mcp-gov-drawer textarea,.mcp-gov-drawer button{font:inherit;border:1px solid #a8b5c3;border-radius:4px;padding:6px 9px}
+.mcp-gov-page button,.mcp-gov-form button,.mcp-gov-card button,.mcp-gov-panel button,.mcp-gov-drawer button{background:#205a90;color:#fff;cursor:pointer;width:max-content}
+.mcp-gov-card{background:#fff;border:1px solid #d6dfe9;padding:16px;margin:0 0 12px}
+.mcp-gov-card button{margin-right:8px}
+.mcp-gov-panel table,.mcp-gov-page table{border-collapse:collapse;width:100%;background:#fff;margin:12px 0}
+.mcp-gov-panel td,.mcp-gov-panel th,.mcp-gov-page td,.mcp-gov-page th{border-bottom:1px solid #d6dfe9;padding:9px;text-align:left;vertical-align:top}
+.mcp-gov-page th{background:#eaf0f6;white-space:nowrap}
+.mcp-gov-page .table-scroll{overflow:auto;background:#fff;border:1px solid #d6dfe9}
+.mcp-gov-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.mcp-gov-toolbar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mcp-gov-toolbar-actions input[type=search]{min-width:220px}
+.mcp-user-picker{display:grid;gap:8px}
+.mcp-user-picker-results,.mcp-user-picker-selected{display:grid;gap:6px;max-height:180px;overflow:auto;border:1px solid #d6dfe9;padding:8px;background:#fff}
+.mcp-user-picker-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mcp-user-picker-row span{min-width:0;overflow-wrap:anywhere}
+.mcp-user-picker button.mcp-gov-link,.mcp-gov-page button.mcp-gov-link{background:none;border:0;color:#205a90;padding:0 8px 0 0}
+.mcp-user-picker button.mcp-gov-danger,.mcp-gov-page button.mcp-gov-danger{color:#b42318}
+.mcp-gov-drawer-card.mcp-role-drawer{width:min(640px,92vw)}
+.mcp-gov-toolbar [data-status]{margin:0;min-height:1.5em;color:#526579}
+.mcp-gov-page [data-empty]{color:#526579}
+.mcp-gov-actions{white-space:nowrap}
+.mcp-gov-page button.mcp-gov-link{background:none;border:0;color:#205a90;padding:0 8px 0 0}
+.mcp-gov-page button.mcp-gov-danger{color:#b42318}
+.mcp-gov-drawer{position:fixed;inset:0;background:rgba(15,35,60,.35);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:72px 16px 24px;z-index:1000}
+.mcp-gov-drawer[hidden]{display:none}
+.mcp-gov-drawer-card{width:min(520px,92vw);max-height:calc(100vh - 96px);overflow:auto;background:#fff;padding:20px;border:1px solid #d6dfe9}
+.mcp-gov-drawer-card h3{margin:0 0 12px}
+.mcp-gov-drawer form{display:grid;gap:12px}
+.mcp-gov-drawer-actions{display:flex;gap:8px;justify-content:flex-end}
+.mcp-gov-drawer button.mcp-gov-secondary{background:#fff;color:#192e48}
+.mcp-gov-check{display:inline-flex;align-items:center;gap:6px;margin:0 12px 8px 0}
