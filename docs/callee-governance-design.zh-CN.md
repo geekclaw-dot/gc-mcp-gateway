@@ -74,7 +74,7 @@ Jenkins 上网关已把三条服务发布为直连 MCP：
 | 员工调用 `tools/call` | 上游 `authContext.user_id` | 读取并记录 `user_id`。工具未选择角色时直接转发；选择了角色时，检查该用户是否属于所选角色 |
 | 工具已选角色且缺少 `user_id` | 无 | 403 `missing_user_id`，请求不到后端 |
 | 工具不在已保存目录中 | 无 | 403 `unknown_tool` |
-| `initialize`、`notifications/initialized` | 入口发现凭据 | 与 `tools/list` 一样放行，并记录入口凭据是否匹配 |
+| `initialize`、`notifications/initialized` | 入口发现凭据 | 与 `tools/list` 一样放行，并记录入口凭据是否匹配。转发到后端时改用后端发现凭据，避免后端拒绝入口凭据 |
 | 其他 MCP 方法 | 无 | 403 `method_denied` |
 
 目录发现不依赖某次上游调用临时传入后端凭据。网关要先能自己读到工具，控制台才能给工具选择角色。员工调用不再校验会话。产品在 `tools/call` 里传入 `authContext.user_id`，网关按这个值做后续授权和审计。

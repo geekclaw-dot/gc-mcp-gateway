@@ -50,11 +50,15 @@ DEFAULT_SERVERS = {
     "asr": "http://172.17.0.1:8096/mcp",
     "ocr": "http://172.17.0.1:8097/mcp",
     "custum": "http://172.17.0.1:8095/mcp",
+    "bd-mcp": "http://172.17.0.1:8101/mcp",
+    "mcp-email": "http://172.17.0.1:8102/mcp",
 }
 DEFAULT_CLUSTERS = {
     "asr": "outbound|80||jenkins-asr.static",
     "ocr": "outbound|80||jenkins-ocr.static",
     "custum": "outbound|80||jenkins-custum.static",
+    "bd-mcp": "outbound|80||jenkins-bd-mcp.static",
+    "mcp-email": "outbound|80||jenkins-mcp-email.static",
 }
 PROTECTION_FIELDS = (
     "max_connections",
@@ -391,10 +395,16 @@ def parse_tools_payload(raw):
                 description = tool.get("description")
                 if not isinstance(description, str):
                     description = ""
-                parsed.append({
+                item = {
                     "name": name,
                     "description": description.strip()[:500],
-                })
+                }
+                schema = tool.get("inputSchema")
+                if not isinstance(schema, dict):
+                    schema = tool.get("input_schema")
+                if isinstance(schema, dict):
+                    item["inputSchema"] = schema
+                parsed.append(item)
             return parsed
     raise ValueError("tools response missing")
 
@@ -672,10 +682,16 @@ class GovernanceStore:
         tools = []
         for tool in server.get("tools") or []:
             if isinstance(tool, dict) and safe_identifier(tool.get("name")):
-                tools.append({
+                item = {
                     "name": tool["name"],
                     "description": tool.get("description") if isinstance(tool.get("description"), str) else "",
-                })
+                }
+                schema = tool.get("inputSchema")
+                if not isinstance(schema, dict):
+                    schema = tool.get("input_schema")
+                if isinstance(schema, dict):
+                    item["inputSchema"] = schema
+                tools.append(item)
             elif isinstance(tool, str) and safe_identifier(tool):
                 tools.append({"name": tool, "description": ""})
         tool_roles = {}
@@ -1115,7 +1131,11 @@ class GovernanceStore:
             "id": request_id,
             "result": {
                 "tools": [
-                    {"name": tool["name"], "description": tool.get("description") or ""}
+                    {
+                        key: tool[key]
+                        for key in ("name", "description", "inputSchema")
+                        if key in tool
+                    }
                     for tool in server.get("tools") or []
                 ]
             },
@@ -1204,7 +1224,7 @@ def decide(store, server_name, headers, body):
         headers_out["x-mvp-principal-type"] = "platform"
         headers_out["x-mvp-user"] = "platform"
         headers_out["x-mcp-user"] = "platform"
-        if method == "tools/list":
+        if method in DISCOVERY_METHODS:
             backend = secret.get("backend")
             if isinstance(backend, str) and backend:
                 headers_out["Authorization"] = "Bearer " + backend
@@ -1831,7 +1851,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 return self.send_raw(200, payload, extra={"X-Request-ID": request_id})
             secret = secrets_doc.get(server_name) if isinstance(secrets_doc.get(server_name), dict) else {}
             authorization = None
-            if method == "tools/list" and secret.get("backend"):
+            if method in DISCOVERY_METHODS and secret.get("backend"):
                 authorization = "Bearer " + secret.get("backend")
             backend_status, content_type, response_body = self.forward(
                 server_name, raw, timeout, authorization=authorization

@@ -55,10 +55,14 @@ class BackendHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        tools = getattr(self.server, "tools", None) or [{
+            "name": "transcribe_audio",
+            "description": "ASR",
+        }]
         body = json.dumps({
             "jsonrpc": "2.0",
             "id": 1,
-            "result": {"tools": [{"name": "transcribe_audio", "description": "ASR"}]},
+            "result": {"tools": tools},
         }).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -361,6 +365,26 @@ class CalleeAuthTests(unittest.TestCase):
         policy, _secrets = self.store.snapshot()
         self.assertEqual(policy["servers"]["asr"]["backend_url"], self.module.DEFAULT_SERVERS["asr"])
 
+    def test_initialize_forwards_backend_credential(self):
+        status, _headers, _body = self.request(
+            self.proxy.server_address[1],
+            "/mcp/asr",
+            method="POST",
+            headers={"Authorization": "Bearer entry-secret"},
+            body={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "probe", "version": "0"},
+                },
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(self.backend.requests[-1]["authorization"], "Bearer backend-secret")
+
     def test_tools_call_forwards_caller_authorization(self):
         self.store.discover("asr")
         status, _headers, _body = self.request(
@@ -486,6 +510,30 @@ class CalleeAuthTests(unittest.TestCase):
         self.assertEqual(payload["id"], 7)
         self.assertEqual(payload["result"]["tools"][0]["name"], "transcribe_audio")
         self.assertEqual(len(self.backend.requests), before)
+
+    def test_matched_tools_list_keeps_input_schema(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "secret_env_keys": {"type": "array", "items": {"type": "string"}},
+            },
+        }
+        self.backend.tools = [{
+            "name": "transcribe_audio",
+            "description": "ASR",
+            "inputSchema": schema,
+        }]
+        self.store.discover("asr")
+        status, _headers, raw = self.request(
+            self.proxy.server_address[1],
+            "/mcp/asr",
+            method="POST",
+            headers={"Authorization": "Bearer entry-secret"},
+            body={"jsonrpc": "2.0", "id": 8, "method": "tools/list"},
+        )
+        self.assertEqual(status, 200)
+        payload = json.loads(raw)
+        self.assertEqual(payload["result"]["tools"][0]["inputSchema"], schema)
 
     def test_tool_concurrency_limit_returns_429(self):
         self.store.discover("asr")
