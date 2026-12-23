@@ -22,6 +22,8 @@
 | 接入既有VitaClaw | [Host接入与版本](docs/host-integration.zh-CN.md) |
 | 核对版本和验证范围 | `release.json`及`docs/verification.md` |
 
+制品仓发布（与 geekclaw-web 对齐）见仓库根目录 `./scripts/build-prod.sh`。现场部署目录用 `./scripts/fleet.sh up` 从 `GCMCP_REGISTRY` 拉镜像。下面仍是原有 `mcpctl` 安装路径。
+
 ## Linux主机快速开始
 
 前提：已确认CPU架构和系统，具有可用Docker Engine、Docker Compose及访问目标daemon的权限。安装入口兼容Python 3.7；应用在包内指定的Python镜像运行。`up`复用配置引用且已存在的自有镜像；代码变化需发布新版本镜像并更新引用。`up`会重载适配和演示服务并重启网关，期间会短暂中断。

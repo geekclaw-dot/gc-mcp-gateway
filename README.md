@@ -10,6 +10,26 @@ MCP Gateway 将业务 REST 接口发布为 Agent 能调用的工具。平台凭�
 - [部署入口](deployment/mcp-gateway/README.md)提供 Compose 与 Kubernetes 使用说明。安装器、组件源码、配置模板和测试在同一目录。
 - [交付与版本](deliverables/mcp-deployment/README.md)说明离线包和员工会话运行时的适用范围。
 
+## 构建、发布与离线打包
+
+与 geekclaw-web 同一条制品仓链路：构建机推仓，现场 `fleet.sh` 只拉镜像，不在目标机 `docker build`。
+
+```sh
+./scripts/build-prod.sh -v 0.1.0 --arch amd64
+# 默认仓 127.0.0.1:5001 → 127.0.0.1:5001/gcmcpamd|gcmcparm
+# 远程仓：-r registry.vitaclaw.cn:5443
+# --ssh 只同步部署目录，镜像仍由现场从仓拉取
+
+cd ~/gc-mcp-0.1.0
+./scripts/init-env.sh
+# 填写 .env / config/site.json 中的 VitaClaw 地址
+./scripts/fleet.sh up
+
+./scripts/pack-offline.sh --arch amd64
+```
+
+部署目录默认 `~/gc-mcp-<version>/`。状态目录默认 `~/gc-mcp-state`，升级时保留。原有 `mcpctl` 安装路径仍可用。
+
 ## 本地检查
 
 从仓库根目录执行以下命令。单元测试使用合成数据和本机回环端口。

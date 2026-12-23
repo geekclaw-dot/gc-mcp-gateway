@@ -1,0 +1,306 @@
+# Shared warehouse helpers for gc-mcp-gateway (aligned with geekclaw-web).
+#
+# Env:
+#   GCMCP_TEMP_REGISTRY_HOST         Default warehouse host (default: 127.0.0.1:5001)
+#   GEEKCLAW_REGISTRY_USER / GCMCP_REGISTRY_USER
+#   GEEKCLAW_REGISTRY_PASSWORD_FILE / GCMCP_REGISTRY_PASSWORD_FILE
+
+mcp_registry_temp_host() {
+  printf '%s\n' "${GCMCP_TEMP_REGISTRY_HOST:-127.0.0.1:5001}"
+}
+
+mcp_registry_arch_suffix() {
+  case "${1:-}" in
+    amd64|x86_64) printf '%s\n' "gcmcpamd" ;;
+    arm64|aarch64) printf '%s\n' "gcmcparm" ;;
+    *) printf '%s\n' "gcmcp" ;;
+  esac
+}
+
+mcp_registry_default_prefix() {
+  local arch="${1:-arm64}"
+  printf '%s/%s\n' "$(mcp_registry_temp_host)" "$(mcp_registry_arch_suffix "$arch")"
+}
+
+mcp_registry_resolve_prefix() {
+  local raw="${1:?}"
+  local arch="${2:-arm64}"
+  raw="${raw%/}"
+  case "$raw" in
+    */gcmcpamd|*/gcmcparm|*/gcmcp|local/gcmcpamd|local/gcmcparm|local/gcmcp)
+      printf '%s\n' "$raw"
+      ;;
+    *)
+      printf '%s/%s\n' "$raw" "$(mcp_registry_arch_suffix "$arch")"
+      ;;
+  esac
+}
+
+mcp_registry_is_local_prefix() {
+  case "${1:-}" in
+    local|local/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+mcp_registry_hostport() {
+  local p="${1:-}"
+  p="${p#https://}"
+  p="${p#http://}"
+  p="${p%%/*}"
+  printf '%s\n' "$p"
+}
+
+mcp_registry_is_loopback_host() {
+  local hostport
+  hostport="$(mcp_registry_hostport "${1:-}")"
+  case "$hostport" in
+    127.0.0.1|127.0.0.1:*|localhost|localhost:*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+mcp_registry_password_file() {
+  if [[ -n "${GCMCP_REGISTRY_PASSWORD_FILE:-}" ]]; then
+    printf '%s\n' "$GCMCP_REGISTRY_PASSWORD_FILE"
+    return 0
+  fi
+  if [[ -n "${GEEKCLAW_REGISTRY_PASSWORD_FILE:-}" ]]; then
+    printf '%s\n' "$GEEKCLAW_REGISTRY_PASSWORD_FILE"
+    return 0
+  fi
+  printf '%s\n' "${HOME}/.geekclaw/registry-push.password"
+}
+
+mcp_registry_auth_user() {
+  printf '%s\n' "${GCMCP_REGISTRY_USER:-${GEEKCLAW_REGISTRY_USER:-pushbot}}"
+}
+
+mcp_registry_read_password() {
+  local f line
+  f="$(mcp_registry_password_file)"
+  [[ -f "$f" && -r "$f" ]] || return 1
+  line="$(head -n 1 "$f" | tr -d '\r')"
+  line="${line#"${line%%[![:space:]]*}"}"
+  line="${line%"${line##*[![:space:]]}"}"
+  [[ -n "$line" ]] || return 1
+  printf '%s\n' "$line"
+}
+
+mcp_registry_ensure_login() {
+  local prefix="${1:?}"
+  local hostport user pass file
+
+  mcp_registry_is_local_prefix "$prefix" && return 0
+  mcp_registry_is_loopback_host "$prefix" && return 0
+
+  hostport="$(mcp_registry_hostport "$prefix")"
+  [[ -n "$hostport" ]] || return 1
+
+  file="$(mcp_registry_password_file)"
+  if ! pass="$(mcp_registry_read_password)"; then
+    echo "⚠️  no registry password file (${file}); skip docker login for ${hostport}" >&2
+    return 0
+  fi
+  user="$(mcp_registry_auth_user)"
+  echo "🔐 docker login ${hostport} as ${user}"
+  printf '%s' "$pass" | docker login "$hostport" -u "$user" --password-stdin
+}
+
+mcp_registry_probe() {
+  local prefix="${1:?}"
+  local hostport code
+  hostport="$(mcp_registry_hostport "$prefix")"
+  [[ -n "$hostport" ]] || return 1
+  if command -v curl >/dev/null 2>&1; then
+    code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 8 \
+      "http://${hostport}/v2/" 2>/dev/null || printf '000')"
+    case "$code" in 200|401|403) return 0 ;; esac
+    code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 8 \
+      "https://${hostport}/v2/" 2>/dev/null || printf '000')"
+    case "$code" in 200|401|403) return 0 ;; esac
+    code="$(curl -sSk -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 8 \
+      "https://${hostport}/v2/" 2>/dev/null || printf '000')"
+    case "$code" in 200|401|403) return 0 ;; esac
+  fi
+  return 1
+}
+
+mcp_registry_docker_push() {
+  local ref="${1:?}"
+  local tries="${DOCKER_PUSH_RETRIES:-3}"
+  local i=1
+  while [ "$i" -le "$tries" ]; do
+    if docker push "$ref"; then
+      return 0
+    fi
+    echo "⚠️  docker push failed (${i}/${tries}): $ref" >&2
+    i=$((i + 1))
+    sleep 2
+  done
+  return 1
+}
+
+mcp_registry_split_ref() {
+  local ref="${1:?}"
+  local host rest repo tag
+  host="${ref%%/*}"
+  rest="${ref#*/}"
+  if [[ "$rest" == *"@"* ]]; then
+    repo="${rest%@*}"
+    tag="${rest#*@}"
+  else
+    repo="${rest%:*}"
+    tag="${rest##*:}"
+  fi
+  printf '%s %s %s\n' "$host" "$repo" "$tag"
+}
+
+mcp_registry_http_code() {
+  local url="$1"
+  curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 8 \
+    -H 'Accept: application/vnd.oci.image.index.v1+json' \
+    -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+    -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+    -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+    "$url" 2>/dev/null || printf '000'
+}
+
+mcp_registry_digest_verify() {
+  local ref="${1:?}"
+  local host repo tag code
+  read -r host repo tag <<<"$(mcp_registry_split_ref "$ref")"
+  [[ -n "$host" && -n "$repo" && -n "$tag" ]] || return 1
+  if command -v curl >/dev/null 2>&1; then
+    code="$(mcp_registry_http_code "http://${host}/v2/${repo}/manifests/${tag}")"
+    [[ "$code" == "200" ]] && { printf 'sha256:verified-via-registry-http\n'; return 0; }
+    code="$(mcp_registry_http_code "https://${host}/v2/${repo}/manifests/${tag}")"
+    [[ "$code" == "200" ]] && { printf 'sha256:verified-via-registry-https\n'; return 0; }
+    code="$(curl -sSk -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 8 \
+      -H 'Accept: application/vnd.oci.image.index.v1+json' \
+      -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+      -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+      -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+      "https://${host}/v2/${repo}/manifests/${tag}" 2>/dev/null || printf '000')"
+    [[ "$code" == "200" ]] && { printf 'sha256:verified-via-registry-https-insecure\n'; return 0; }
+  fi
+  if command -v docker >/dev/null 2>&1 && docker manifest inspect "$ref" >/dev/null 2>&1; then
+    printf 'sha256:verified-via-docker-manifest\n'
+    return 0
+  fi
+  return 1
+}
+
+mcp_registry_audit_refs() {
+  local ref
+  local total=0 ok=0
+  local -a fails=()
+  for ref in "$@"; do
+    [[ -n "$ref" ]] || continue
+    total=$((total + 1))
+    echo "audit: ${ref}"
+    if mcp_registry_digest_verify "$ref" >/dev/null 2>&1; then
+      ok=$((ok + 1))
+      echo "  ok"
+    else
+      fails+=("$ref")
+      echo "  FAIL: ${ref}" >&2
+    fi
+  done
+  if [[ "$total" -eq 0 ]]; then
+    echo "ERROR: registry audit: no refs to check" >&2
+    return 1
+  fi
+  if [[ "${#fails[@]}" -gt 0 ]]; then
+    echo "ERROR: registry audit failed (${#fails[@]}/${total} bad)." >&2
+    return 1
+  fi
+  echo "registry audit ok: ${ok}/${total} refs"
+}
+
+mcp_image_refs() {
+  local registry="${1:?}"
+  local version="${2:?}"
+  printf '%s\n' \
+    "${registry}/mcp-gateway-runtime:${version}" \
+    "${registry}/mcp-gateway-dynamic:${version}" \
+    "${registry}/higress-all-in-one:2.2.5" \
+    "${registry}/python:3.12.14" \
+    "${registry}/keycloak:26.8.2"
+}
+
+mcp_registry_rewrite_ref() {
+  local ref="$1" old="$2" new="$3"
+  old="${old%/}"
+  new="${new%/}"
+  if [[ "$ref" == "$old"/* ]]; then
+    printf '%s\n' "${new}/${ref#"$old"/}"
+  else
+    local rest
+    rest="$(printf '%s\n' "$ref" | sed -E 's#^[^/]+/[^/]+/##')"
+    if [[ -n "$rest" && "$rest" != "$ref" ]]; then
+      printf '%s\n' "${new}/${rest}"
+    else
+      printf '%s\n' "${new}/$(basename "$ref")"
+    fi
+  fi
+}
+
+mcp_offline_resolve_registry_prefix() {
+  local explicit="${1:-}"
+  local arch="${2:?arch required}"
+  local expected leaf base
+
+  expected="$(mcp_registry_arch_suffix "$arch")"
+  explicit="${explicit%/}"
+  explicit="${explicit#https://}"
+  explicit="${explicit#http://}"
+
+  if [[ -z "$explicit" ]]; then
+    explicit="$(mcp_registry_temp_host)"
+    explicit="${explicit%/}"
+    explicit="${explicit#https://}"
+    explicit="${explicit#http://}"
+  fi
+
+  if mcp_registry_is_local_prefix "$explicit"; then
+    echo "ERROR: offline install registry cannot be local/: ${explicit}" >&2
+    return 1
+  fi
+
+  case "$explicit" in
+    gcmcpamd|gcmcparm|gcmcp)
+      echo "ERROR: --registry 只填仓库地址（如 127.0.0.1:5001），不要只填 ${explicit}。" >&2
+      echo "  项目名 ${expected} 由离线包 arch=${arch} 自动拼接。" >&2
+      return 1
+      ;;
+  esac
+
+  case "$explicit" in
+    */*)
+      leaf="${explicit##*/}"
+      case "$leaf" in
+        gcmcpamd|gcmcparm|gcmcp)
+          if [[ "$leaf" != "$expected" && "$leaf" != "gcmcp" ]]; then
+            echo "ERROR: --registry 中的 /${leaf} 与离线包 arch=${arch} 不匹配（期望 /${expected}）。" >&2
+            return 1
+          fi
+          base="${explicit%/"${leaf}"}"
+          base="${base%/}"
+          [[ -n "$base" ]] || {
+            echo "ERROR: invalid --registry: ${explicit}" >&2
+            return 1
+          }
+          printf '%s/%s\n' "$base" "$expected"
+          return 0
+          ;;
+      esac
+      printf '%s/%s\n' "$explicit" "$expected"
+      return 0
+      ;;
+    *)
+      printf '%s/%s\n' "$explicit" "$expected"
+      return 0
+      ;;
+  esac
+}

@@ -1037,6 +1037,8 @@ def ensure_custom_images(config, images, context):
         "build",
         "--platform",
         config["platform"],
+        "--build-arg",
+        "PYTHON_IMAGE=" + images["python"],
         "-f",
         str(PACKAGE_DIR / "sources" / "dynamic" / "Dockerfile"),
         "-t",
@@ -1053,6 +1055,10 @@ def ensure_custom_images(config, images, context):
             continue
         if alias in config["images"]:
             run(docker(context, "pull", "--platform", config["platform"], images[alias]))
+        elif os.environ.get("MCP_NO_BUILD") == "1":
+            raise PackageError(
+                "images.%s is missing locally; fleet refuses to build on the target host" % alias
+            )
         else:
             run(build)
 
